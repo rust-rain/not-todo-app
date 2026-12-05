@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Not-To-Do</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%23b4432f'/><path d='M8 16h16' stroke='white' stroke-width='3' stroke-linecap='round'/></svg>">
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <header class="top">
+    <div class="brand">
+      <span class="logo">Not-<s>To-</s>Do</span>
+      <span class="tagline">Agents capture and judge. You decide.</span>
+    </div>
+    <nav class="tabs" role="tablist">
+      <button data-view="next" class="active">Next up</button>
+      <button data-view="board">Board</button>
+      <button data-view="matrix">Matrix</button>
+      <button data-view="upcoming">Upcoming</button>
+      <button data-view="dropped">Not-to-do</button>
+    </nav>
+  </header>
+
+  <section class="filters">
+    <input id="f-q" type="search" placeholder="Search tasks…" aria-label="Search">
+    <select id="f-project" aria-label="Project"><option value="">All projects</option></select>
+    <select id="f-area" aria-label="Area"><option value="">All areas</option></select>
+    <select id="f-assignee" aria-label="Assignee"><option value="">Anyone</option></select>
+    <select id="f-tag" aria-label="Tag"><option value="">Any tag</option></select>
+    <button id="f-clear" class="ghost">Clear</button>
+    <span class="spacer"></span>
+    <form id="capture" autocomplete="off">
+      <input id="capture-title" placeholder="Quick capture to Inbox…" aria-label="Quick capture">
+    </form>
+  </section>
+
+  <main id="view"></main>
+
+  <aside id="drawer" class="drawer" aria-hidden="true">
+    <div class="drawer-inner" id="drawer-body"></div>
+  </aside>
+  <div id="scrim" class="scrim"></div>
+  <div id="toast" class="toast" role="status"></div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

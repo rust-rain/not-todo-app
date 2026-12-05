@@ -1,7 +1,54 @@
-# Not-To-Do List App
+# Not-To-Do
 
-This project is a playground to experiment with different frameworks for full-stack web development in Python. The idea is to build a not-to-do list app—a twist on the traditional to-do list—that uses the Eisenhower matrix to help decide which tasks should be done, delegated, or dropped.
+A to-do list that is mostly about what **not** to do — managed by AI agents, reviewed by you.
 
-The focus here is twofold:
-- **Not-To-Do List App:** A simple yet effective way to manage tasks by identifying what needs to be handled versus what can be eliminated or passed on.
-- **Front-End Design:** Starting with a Streamlit dashboard, with plans to explore other responsive web interfaces and frameworks as the project evolves.
+Your agents (Claude Code, Codex, OpenClaw, …) capture tasks from conversations, email,
+calendar and earnings schedules, fill in a rich set of dimensions (due date, importance,
+impact, effort, cost of not doing it, who's waiting, project, goals, …), **decide**
+do / schedule / delegate / **drop**, and select what you should do next. You look at the
+board and make the final call.
+
+- Requirements: [docs/user-requirements.md](docs/user-requirements.md)
+- Design spec: [docs/spec.md](docs/spec.md)
+- For agents: [AGENTS.md](AGENTS.md)
+
+## Quick start
+
+```bash
+uv sync
+uv run nottodo seed-demo     # optional: realistic demo tasks
+uv run nottodo serve         # http://127.0.0.1:8765
+```
+
+Views: **Next up** (agent focus + ranked list with reasons), **Board** (Kanban, drag & drop),
+**Matrix** (Eisenhower), **Upcoming** (by due date + scheduled slots), **Not-to-do** (dropped,
+with why). Click any card for every dimension, the score breakdown, decision buttons and the
+full change history (who/what/why).
+
+## Agent interfaces
+
+| | |
+|---|---|
+| MCP (stdio) | `uv run nottodo mcp` — register: `claude mcp add nottodo -- uv --directory <repo> run nottodo mcp` |
+| CLI | `uv run nottodo --help` (JSON in/out) |
+| REST | `/api/*`, OpenAPI docs at `/docs` |
+| Calendar | subscribe to `/calendar.ics` (due dates + scheduled slots) |
+
+Set `NOTTODO_URL` (+ `NOTTODO_TOKEN`) and the CLI and MCP server talk to a deployed server
+instead of the local SQLite file — so all agents on all machines share one list.
+
+## Deploy
+
+```bash
+docker build -t nottodo .
+docker run -p 8765:8765 -v nottodo-data:/data -e NOTTODO_API_TOKEN=<long-random> nottodo
+```
+
+With `NOTTODO_API_TOKEN` set, all API calls need `Authorization: Bearer <token>`; the web UI
+asks for it once; the calendar feed takes `?token=<token>`.
+
+## Develop
+
+```bash
+uv run pytest
+```

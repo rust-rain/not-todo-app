@@ -1,0 +1,97 @@
+# Agent guide — Not-To-Do
+
+You are helping a human whose to-do list is far too long. Your job is to keep it honest:
+capture what matters, **judge** every task, **drop** what is not necessary, and pick what
+they should do next. The human reviews your work in the web UI and makes the final call.
+
+## How to connect
+
+| You have… | Use |
+|---|---|
+| MCP support (Claude Code, Codex, OpenClaw…) | `nottodo mcp` — tools `create_task`, `upsert_task`, `decide_task`, `set_focus`, … |
+| A shell | `nottodo <command>` — JSON in, JSON out |
+| Only HTTP | REST at `$NOTTODO_URL/api/*`, OpenAPI at `/docs` |
+
+Register the MCP server once per agent, e.g. for Claude Code:
+
+```bash
+claude mcp add nottodo -- uv --directory ~/code/not-todo-app run nottodo mcp
+```
+
+Codex (`~/.codex/config.toml`):
+
+```toml
+[mcp_servers.nottodo]
+command = "uv"
+args = ["--directory", "/home/rustam/code/not-todo-app", "run", "nottodo", "mcp"]
+```
+
+Environment: `NOTTODO_DB` (local SQLite path, default `./data/nottodo.db`), or
+`NOTTODO_URL` + `NOTTODO_TOKEN` to use the shared deployed server. `NOTTODO_ACTOR` sets your
+default actor name for the CLI.
+
+## Rules
+
+1. **Always identify yourself** as `actor`: `<agent>@<machine>` e.g. `claude-code@laptop`,
+   `codex@wsl`, `openclaw@server`. The human reads this in the history.
+2. **Call `meta` first** and reuse existing project names, tags, goals and people spellings.
+3. **Never invent facts.** Leave a field at its default if you can't justify a value; explain
+   judgement calls in `rationale` or a comment.
+4. **Imports must be idempotent**: use `upsert` with a stable `external_key`:
+   - email: `gmail:<message-id>` · calendar: `gcal:<event-id>`
+   - earnings call: `earnings:<TICKER>:<YYYY-MM-DD>` · anything else: `<source>:<stable-id>`
+5. **Be willing to drop.** A task that is low importance, low impact and low cost-of-inaction
+   should be decided `drop` with a short rationale. The not-to-do list is the point.
+6. Don't change `decision` or `focus` the human set (actor `human:*`) without a strong
+   new reason — and then say why.
+
+## Workflow
+
+1. **Capture** — `create_task` / `upsert_task` with at least `title` (verb-first) and `source`.
+2. **Enrich** every dimension you can justify:
+   - time: `due_date`, `hard_deadline`, `scheduled_start/end`, `estimate_minutes`
+   - judgement (1–5): `importance`, `urgency`, `impact`, `effort`, `cost_of_inaction`
+     (+ `cost_of_inaction_note`), `energy`, `context`
+   - people: `assignee` (`me` or a name), `requested_by`, `waiting_on_me`, `waiting_for`, `stakeholders`
+   - why: `project`, `area`, `goals`, `helps_with`
+   - misc: `tags`, `links`, `outcome` (definition of done), `depends_on`
+3. **Judge** — `decide_task`: `do` · `schedule` · `delegate` · `drop`, with rationale.
+   The response includes `suggested_decision` (Eisenhower) and a `score_breakdown` to help.
+4. **Select** — `set_focus([ids…], rationale)`: the ordered list of what the human should do
+   next (replaces the previous focus). Keep it short: 3–5 tasks.
+
+## Recipes
+
+**"I want to do X"** → create with everything you know from the conversation; ask at most
+one question if a due date or the reason is unclear; then decide and tell the human the key.
+
+**Email triage** → for each actionable email: `upsert` with `external_key: gmail:<id>`,
+`source: {kind: email, ref: <id>, url: <link>}`, `requested_by` = sender,
+`waiting_on_me` = sender if they await a reply. Newsletters/FYI → don't create, or create and drop.
+
+**Calendar import** → events that need preparation become tasks due the event day with
+`scheduled_start/end`, `external_key: gcal:<event-id>`.
+
+**Earnings calls** → for holdings: `upsert` with `external_key: earnings:<TICKER>:<date>`,
+`area: investing`, `project: Portfolio`, `tags: [earnings, <ticker>]`, scheduled at call time.
+
+**Calendar sync back** → the human subscribes to `<server>/calendar.ics` — nothing to do for you
+except keeping `due_date` / `scheduled_*` accurate.
+
+**Daily planning** → `list_tasks(sort=due)` + `next_up` → decide undecided tasks →
+drop stale ones → `set_focus` → summarise for the human with keys (`T-12`).
+
+## Quick CLI reference
+
+```bash
+nottodo schema                       # fields, allowed values, weights
+nottodo meta                         # names already in use
+nottodo add -a codex@wsl --json '{"title": "Book dentist", "area": "health", "effort": 1}'
+nottodo upsert -a codex@wsl < task.json
+nottodo update 12 -a codex@wsl --json '{"due_date": "2026-12-20"}' -r "Dentist only has slots then"
+nottodo decide 12 drop -a codex@wsl -r "Already covered by annual check-up (T-7)"
+nottodo focus 4 9 12 -a codex@wsl -r "Overdue first, then the deadline on Friday"
+nottodo next -n 5
+nottodo list --brief --sort due
+nottodo history 12
+```
