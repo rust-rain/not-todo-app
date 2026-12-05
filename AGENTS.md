@@ -8,23 +8,44 @@ they should do next. The human reviews your work in the web UI and makes the fin
 
 | You have… | Use |
 |---|---|
-| MCP support (Claude Code, Codex, OpenClaw…) | `nottodo mcp` — tools `create_task`, `upsert_task`, `decide_task`, `set_focus`, … |
+| MCP support, any machine (Claude Code, Codex, OpenClaw…) | **Remote MCP** at `<server>/mcp` (Streamable HTTP) |
+| MCP support, same machine as the repo | `nottodo mcp` (stdio) |
 | A shell | `nottodo <command>` — JSON in, JSON out |
 | Only HTTP | REST at `$NOTTODO_URL/api/*`, OpenAPI at `/docs` |
 
-Register the MCP server once per agent, e.g. for Claude Code:
+### Remote MCP (recommended: one server, every agent)
+
+The server started with `nottodo serve` (or the Docker image) exposes MCP at `/mcp`, sharing
+the same task store as the web UI. When published, it requires `Authorization: Bearer <NOTTODO_API_TOKEN>`.
+
+Claude Code:
 
 ```bash
-claude mcp add nottodo -- uv --directory ~/code/not-todo-app run nottodo mcp
+claude mcp add --transport http nottodo https://<your-server>/mcp --header "Authorization: Bearer <token>"
+# local, no token:
+claude mcp add --transport http nottodo http://127.0.0.1:8765/mcp
 ```
 
 Codex (`~/.codex/config.toml`):
 
 ```toml
 [mcp_servers.nottodo]
-command = "uv"
-args = ["--directory", "/home/rustam/code/not-todo-app", "run", "nottodo", "mcp"]
+url = "https://<your-server>/mcp"
+bearer_token_env_var = "NOTTODO_TOKEN"
 ```
+
+Any other MCP client: Streamable HTTP transport, URL `https://<your-server>/mcp`, header
+`Authorization: Bearer <token>`. Without a token the endpoint only answers on localhost
+(add hostnames with `NOTTODO_ALLOWED_HOSTS`).
+
+### Local stdio MCP
+
+```bash
+claude mcp add nottodo -- uv --directory ~/code/not-todo-app run nottodo mcp
+```
+
+Set `NOTTODO_URL`/`NOTTODO_TOKEN` in its environment to make the stdio server talk to the
+deployed server instead of the local file.
 
 Environment: `NOTTODO_DB` (local SQLite path, default `./data/nottodo.db`), or
 `NOTTODO_URL` + `NOTTODO_TOKEN` to use the shared deployed server. `NOTTODO_ACTOR` sets your
@@ -59,6 +80,18 @@ default actor name for the CLI.
    The response includes `suggested_decision` (Eisenhower) and a `score_breakdown` to help.
 4. **Select** — `set_focus([ids…], rationale)`: the ordered list of what the human should do
    next (replaces the previous focus). Keep it short: 3–5 tasks.
+5. **Learn** — when a task is done or dropped, ask the human (briefly, batched) how much it
+   really mattered and record `hindsight_value` (1–5), `hindsight_note`, and for dropped tasks
+   `drop_regretted`. Before judging new tasks, read `insights`: which dimensions predict real
+   value for this human, which agent decisions they overrode, which drops they regretted.
+   Adjust your ratings accordingly and say so in your rationale.
+
+## Views (plots over any dimensions)
+
+The Explore tab plots tasks on any 2 or 3 dimensions (`list_dimensions`), with colour and size.
+When a question comes up that a plot answers ("which project has the most urgent, important
+work?"), `save_view` it — e.g. `x=project, y=importance, color=decision, size=score` — and tell
+the human its name. Add `z` for 3D. Don't create near-duplicates of existing views (`list_views`).
 
 ## Recipes
 
@@ -94,4 +127,8 @@ nottodo focus 4 9 12 -a codex@wsl -r "Overdue first, then the deadline on Friday
 nottodo next -n 5
 nottodo list --brief --sort due
 nottodo history 12
+nottodo update 12 -a codex@wsl --json '{"hindsight_value": 2, "hindsight_note": "Nobody read it"}'
+nottodo insights
+nottodo dimensions
+nottodo save-view "Effort by area" --x area --y effort --color decision --size score -a codex@wsl
 ```

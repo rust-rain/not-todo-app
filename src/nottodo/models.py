@@ -147,6 +147,13 @@ class TaskFields(BaseModel):
     )
     depends_on: list[int] = Field(default_factory=list)
 
+    # learning loop: feedback after the fact
+    hindsight_value: Rating | None = Field(
+        None, description="After done/dropped: how much did this really matter? 1 = not at all, 5 = a lot"
+    )
+    hindsight_note: str = Field("", max_length=2000)
+    drop_regretted: bool | None = Field(None, description="For dropped tasks: did dropping it hurt?")
+
     @field_validator("tags")
     @classmethod
     def _normalise_tags(cls, v: list[str]) -> list[str]:
@@ -201,6 +208,67 @@ class Task(TaskFields):
     @property
     def key(self) -> str:
         return f"T-{self.id}"
+
+
+NUMERIC_DIMENSIONS: dict[str, str] = {
+    "importance": "Importance",
+    "urgency": "Urgency (agent)",
+    "effective_urgency": "Urgency (incl. due date)",
+    "impact": "Impact",
+    "effort": "Effort",
+    "cost_of_inaction": "Cost of not doing",
+    "score": "Priority score",
+    "days_until_due": "Days until due",
+    "estimate_minutes": "Estimate (min)",
+    "waiting_count": "People waiting on me",
+    "age_days": "Age (days)",
+    "hindsight_value": "Hindsight value",
+}
+CATEGORICAL_DIMENSIONS: dict[str, str] = {
+    "project": "Project",
+    "area": "Area",
+    "status": "Status",
+    "decision": "Decision",
+    "suggested_decision": "Suggested decision",
+    "quadrant": "Eisenhower quadrant",
+    "assignee": "Assignee",
+    "requested_by": "Requested by",
+    "context": "Context",
+    "energy": "Energy",
+    "source_kind": "Source",
+    "hard_deadline": "Hard deadline",
+}
+RATING_DIMENSIONS = {"importance", "urgency", "effective_urgency", "impact", "effort", "cost_of_inaction", "hindsight_value"}
+DIMENSIONS = {**NUMERIC_DIMENSIONS, **CATEGORICAL_DIMENSIONS}
+
+
+class ViewConfig(BaseModel):
+    """A plot over any dimensions. z set => 3D."""
+
+    model_config = ConfigDict(extra="forbid")
+    x: str
+    y: str
+    z: str | None = None
+    color: str | None = None
+    size: str | None = None
+    scope: str = Field("open", pattern="^(open|closed|all)$")
+
+    @model_validator(mode="after")
+    def _known(self) -> "ViewConfig":
+        for name in ("x", "y", "z", "color"):
+            v = getattr(self, name)
+            if v is not None and v not in DIMENSIONS:
+                raise ValueError(f"{name}: unknown dimension '{v}'. Known: {', '.join(DIMENSIONS)}")
+        if self.size is not None and self.size not in NUMERIC_DIMENSIONS:
+            raise ValueError(f"size must be a numeric dimension: {', '.join(NUMERIC_DIMENSIONS)}")
+        return self
+
+
+class SavedView(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(min_length=1, max_length=80)
+    description: str = Field("", max_length=1000)
+    config: ViewConfig
 
 
 class Event(BaseModel):

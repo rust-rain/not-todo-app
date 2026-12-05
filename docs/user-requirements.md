@@ -67,6 +67,20 @@ dimensions, tags and parameters per task — without burdening me.
 - **R23** Everything is delivered as one pull request I can review, plus a running app I can
   look at.
 
+### Added 2026-12-05 (review feedback on the first version)
+
+- **R24** One MCP server that **all** my agents can connect to — on any machine, not only
+  agents running next to the repo. It must be reachable over the network once the app is
+  published, protected by the same token.
+- **R25** Visualise tasks on **any** pair of tracked dimensions, not just importance × urgency:
+  e.g. project × urgency, importance × effort, impact × effort, … Categorical dimensions
+  (project, area, assignee, …) work as axes too.
+- **R26** Optionally in **3D** (three dimensions at once), plus colour and size as extra dimensions.
+- **R27** Useful views can be saved and reused — by me and by agents (agents may generate views).
+- **R28** The app **learns over time** which tasks really mattered and what matters most to me:
+  capture hindsight feedback on finished and dropped tasks, and show which dimensions actually
+  predict value, how agents' judgement compares to mine, and where my time went.
+
 ## Out of scope for this iteration
 - Multi-user accounts / sharing with other humans.
 - The app itself logging into Gmail/Google Calendar (agents already have those connectors;

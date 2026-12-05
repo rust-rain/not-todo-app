@@ -148,4 +148,64 @@ def seed(svc: TaskService, force: bool = False) -> dict:
         "Overdue first, then the hard deadline tomorrow, then unblock Marco and QA.",
         planner,
     )
-    return {"seeded": len(created)}
+    svc.save_view(
+        "Deep work by project",
+        {"x": "project", "y": "impact", "color": "context", "size": "effort"},
+        planner,
+        "Where my high-impact deep work sits, so I can protect mornings for it.",
+    )
+    history = _seed_history(svc, today)
+    return {"seeded": len(created) + history}
+
+
+# closed tasks from the past weeks, with hindsight feedback, so Insights has something to learn from
+_HISTORY = [
+    # title, area, project, imp, urg, impact, effort, cost, waiting, status, hindsight, regret, age, took
+    ("Fix production alert noise", "work", "Pricing v2", 4, 4, 4, 2, 4, 2, "done", 5, None, 40, 2),
+    ("Prepare quarterly portfolio review", "investing", "Portfolio", 4, 2, 5, 3, 4, 0, "done", 5, None, 35, 6),
+    ("Reply to all LinkedIn messages", "career", None, 2, 3, 1, 3, 1, 0, "done", 1, None, 30, 1),
+    ("Redesign personal website", "personal", None, 2, 1, 2, 5, 1, 0, "done", 2, None, 60, 20),
+    ("Doctor appointment follow-up", "health", None, 5, 3, 5, 1, 5, 0, "done", 5, None, 25, 3),
+    ("Write onboarding doc for new hire", "work", "Team offsite", 3, 3, 4, 3, 3, 1, "done", 4, None, 28, 5),
+    ("Tax documents for accountant", "finance", None, 5, 4, 4, 2, 5, 1, "done", 5, None, 50, 9),
+    ("Attend optional vendor webinar", "work", None, 2, 3, 1, 2, 1, 0, "done", 1, None, 21, 1),
+    ("Clean up email folders", "admin", None, 1, 1, 1, 3, 1, 0, "dropped", None, False, 45, 0),
+    ("Read three backlog articles", "learning", None, 2, 1, 2, 2, 1, 0, "dropped", None, False, 40, 0),
+    ("Renew car insurance comparison", "finance", None, 3, 2, 3, 2, 3, 0, "dropped", None, True, 38, 0),
+    ("Plan birthday dinner", "family", None, 4, 3, 4, 2, 4, 1, "done", 4, None, 20, 4),
+]
+
+
+def _seed_history(svc: TaskService, today) -> int:
+    agent = "demo:planning-agent"
+    for title, area, project, imp, urg, impact, effort, cost, waiting, status, hv, regret, age, took in _HISTORY:
+        t = svc.create(
+            {"title": title, "area": area, "project": project, "importance": imp, "urgency": urg, "impact": impact,
+             "effort": effort, "cost_of_inaction": cost, "waiting_on_me": [f"Colleague {i + 1}" for i in range(waiting)],
+             "tags": ["history"]},
+            agent,
+        )
+        if status == "done":
+            svc.move(t.id, "done", "human:web")
+        else:
+            svc.decide(t.id, "drop", "Low value for the effort.", agent)
+        feedback = {"hindsight_value": hv} if hv else {}
+        if regret is not None:
+            feedback["drop_regretted"] = regret
+            if regret:
+                feedback["hindsight_note"] = "Premium went up 20% — should have compared."
+        if feedback:
+            svc.update(t.id, feedback, "human:web", "Hindsight review")
+        # backdate so durations look realistic (demo data only)
+        data = svc.store.get_task(t.id)
+        created = datetime.combine(today - timedelta(days=age), time(9))
+        data["created_at"] = created.isoformat()
+        if data.get("completed_at"):
+            data["completed_at"] = (created + timedelta(days=took)).isoformat()
+        with svc.store.transaction():
+            svc.store.save_task(data)
+    # one human override of an agent decision, so Insights can show it
+    t = svc.create({"title": "Join industry meetup panel", "area": "career", "importance": 2, "impact": 2}, agent)
+    svc.decide(t.id, "drop", "Low impact, costs an evening.", agent)
+    svc.decide(t.id, "do", "Actually good for visibility — I want this.", "human:web")
+    return len(_HISTORY) + 1

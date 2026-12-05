@@ -4,20 +4,63 @@
 # `Actor` dependency annotation at runtime.
 import hmac
 import os
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated, Any
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
+from mcp.server.transport_security import TransportSecuritySettings
 from pydantic import BaseModel, Field
+from starlette.routing import Route
 
 from . import __version__
 from . import ics as ics_mod
-from .service import InvalidInput, NotToDoError, TaskService, schema
+from .backend import LocalBackend
+from .mcp_server import build as build_mcp
+from .service import InvalidInput, NotToDoError, TaskService, dimensions, schema
 from .store import Store
 
 WEB_DIR = Path(__file__).parent / "web"
+LOCAL_HOSTS = ["127.0.0.1:*", "localhost:*", "[::1]:*"]
+
+
+class _TokenGuard:
+    """Pure ASGI bearer-token check (keeps MCP's streaming responses intact)."""
+
+    def __init__(self, app: Any, token: str | None):
+        self.app, self.token = app, token
+
+    async def __call__(self, scope: dict, receive: Any, send: Any) -> None:
+        if self.token and scope["type"] == "http":
+            supplied = dict(scope["headers"]).get(b"authorization", b"").decode().removeprefix("Bearer ").strip()
+            if not hmac.compare_digest(supplied, self.token):
+                resp = JSONResponse(
+                    {"error": "Unauthorized", "message": "Send Authorization: Bearer <NOTTODO_API_TOKEN>"},
+                    status_code=401,
+                    headers={"WWW-Authenticate": "Bearer"},
+                )
+                await resp(scope, receive, send)
+                return
+        await self.app(scope, receive, send)
+
+
+def _mcp_security(token: str | None, extra_hosts: list[str]) -> TransportSecuritySettings:
+    if token:
+        # The bearer token already defeats DNS rebinding; allow any Host so it works behind a domain.
+        return TransportSecuritySettings(enable_dns_rebinding_protection=False)
+    return TransportSecuritySettings(
+        enable_dns_rebinding_protection=True,
+        allowed_hosts=LOCAL_HOSTS + extra_hosts,
+        allowed_origins=[f"http://{h}" for h in LOCAL_HOSTS] + [f"https://{h}" for h in extra_hosts],
+    )
+
+
+class ViewBody(BaseModel):
+    name: str
+    config: dict[str, Any]
+    description: str = ""
 
 
 class WriteBody(BaseModel):
@@ -39,11 +82,29 @@ class FocusBody(BaseModel):
     rationale: str
 
 
-def create_app(service: TaskService | None = None, token: str | None = None) -> FastAPI:
+def create_app(
+    service: TaskService | None = None,
+    token: str | None = None,
+    allowed_hosts: list[str] | None = None,
+) -> FastAPI:
     svc = service or TaskService(Store())
     token = token if token is not None else os.environ.get("NOTTODO_API_TOKEN") or None
+    if allowed_hosts is None:
+        allowed_hosts = [h.strip() for h in os.environ.get("NOTTODO_ALLOWED_HOSTS", "").split(",") if h.strip()]
+
+    # Remote MCP (Streamable HTTP, stateless) sharing this process's TaskService.
+    mcp_server = build_mcp(LocalBackend(svc))
+    mcp_http = mcp_server.streamable_http_app(
+        stateless_http=True, transport_security=_mcp_security(token, allowed_hosts)
+    )
+
+    @asynccontextmanager
+    async def lifespan(_: FastAPI):
+        async with mcp_server.session_manager.run():
+            yield
 
     app = FastAPI(
+        lifespan=lifespan,
         title="Not-To-Do API",
         version=__version__,
         description=(
@@ -144,6 +205,38 @@ def create_app(service: TaskService | None = None, token: str | None = None) -> 
     @app.put("/api/focus", dependencies=[Auth])
     def set_focus(body: FocusBody, who: Actor) -> list[dict]:
         return svc.set_focus(body.task_ids, body.rationale, who)
+
+    @app.get("/api/dimensions", dependencies=[Auth])
+    def get_dimensions() -> dict:
+        return dimensions()
+
+    @app.get("/api/views", dependencies=[Auth])
+    def list_views() -> list[dict]:
+        return svc.list_views()
+
+    @app.put("/api/views", dependencies=[Auth])
+    def save_view(body: ViewBody, who: Actor) -> dict:
+        return svc.save_view(body.name, body.config, who, body.description)
+
+    @app.delete("/api/views", dependencies=[Auth])
+    def delete_view(name: str, who: Actor) -> dict:
+        return svc.delete_view(name, who)
+
+    @app.get("/api/insights", dependencies=[Auth])
+    def insights() -> dict:
+        return svc.insights()
+
+    @app.get("/static/vendor/plotly.min.js", include_in_schema=False)
+    def plotly_js() -> FileResponse:
+        import plotly
+
+        return FileResponse(
+            Path(plotly.__file__).parent / "package_data" / "plotly.min.js",
+            media_type="application/javascript",
+            headers={"Cache-Control": "public, max-age=86400"},
+        )
+
+    app.router.routes.append(Route("/mcp", endpoint=_TokenGuard(mcp_http.routes[0].app, token)))
 
     @app.get("/calendar.ics")
     def calendar(

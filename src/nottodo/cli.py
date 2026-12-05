@@ -198,6 +198,47 @@ def focus(
 
 
 @app.command()
+def insights() -> None:
+    """What history teaches: predictors of hindsight value, overrides, regretted drops."""
+    out(backend().insights())
+
+
+@app.command()
+def dimensions() -> None:
+    """Dimensions you can plot in Explore views."""
+    out(backend().dimensions())
+
+
+@app.command()
+def views() -> None:
+    """Built-in and saved Explore views."""
+    out(backend().list_views())
+
+
+@app.command("save-view")
+def save_view(
+    name: str,
+    x: str = typer.Option(..., "--x"),
+    y: str = typer.Option(..., "--y"),
+    z: Optional[str] = typer.Option(None, "--z", help="Set for a 3D view"),
+    color: Optional[str] = None,
+    size: Optional[str] = None,
+    scope: str = typer.Option("open", help="open | closed | all"),
+    description: str = "",
+    actor: Optional[str] = ActorOpt,
+) -> None:
+    """Save an Explore view, e.g. `save-view 'Value vs effort' --x effort --y impact --color project`."""
+    config = {"x": x, "y": y, "z": z, "color": color, "size": size, "scope": scope}
+    out(backend().save_view(name, config, who(actor), description))
+
+
+@app.command("delete-view")
+def delete_view(name: str, actor: Optional[str] = ActorOpt) -> None:
+    """Delete a saved view."""
+    out(backend().delete_view(name, who(actor)))
+
+
+@app.command()
 def ics(output: Optional[Path] = typer.Option(None, "--output", "-o")) -> None:
     """Export an iCalendar file of due dates and scheduled slots."""
     body = backend().ics()

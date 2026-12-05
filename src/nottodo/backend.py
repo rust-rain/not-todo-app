@@ -12,7 +12,7 @@ from typing import Any, Protocol
 import httpx
 
 from . import ics as ics_mod
-from .service import Conflict, InvalidInput, NotFound, NotToDoError, TaskService, schema
+from .service import Conflict, InvalidInput, NotFound, NotToDoError, TaskService, dimensions, schema
 from .store import Store
 
 
@@ -31,6 +31,11 @@ class Backend(Protocol):
     def next_up(self, limit: int = 10, **filters: Any) -> list[dict]: ...
     def set_focus(self, task_ids: list[int], rationale: str, actor: str) -> list[dict]: ...
     def ics(self) -> str: ...
+    def dimensions(self) -> dict: ...
+    def list_views(self) -> list[dict]: ...
+    def save_view(self, name: str, config: dict, actor: str, description: str = "") -> dict: ...
+    def delete_view(self, name: str, actor: str) -> dict: ...
+    def insights(self) -> dict: ...
 
 
 class LocalBackend:
@@ -79,6 +84,21 @@ class LocalBackend:
 
     def ics(self) -> str:
         return ics_mod.build_calendar(self.svc.list(include_closed=False))
+
+    def dimensions(self) -> dict:
+        return dimensions()
+
+    def list_views(self) -> list[dict]:
+        return self.svc.list_views()
+
+    def save_view(self, name: str, config: dict, actor: str, description: str = "") -> dict:
+        return self.svc.save_view(name, config, actor, description)
+
+    def delete_view(self, name: str, actor: str) -> dict:
+        return self.svc.delete_view(name, actor)
+
+    def insights(self) -> dict:
+        return self.svc.insights()
 
 
 _ERRORS = {404: NotFound, 409: Conflict, 422: InvalidInput}
@@ -152,6 +172,21 @@ class HttpBackend:
 
     def ics(self) -> str:
         return self._req("GET", "/calendar.ics")
+
+    def dimensions(self) -> dict:
+        return self._req("GET", "/api/dimensions")
+
+    def list_views(self) -> list[dict]:
+        return self._req("GET", "/api/views")
+
+    def save_view(self, name: str, config: dict, actor: str, description: str = "") -> dict:
+        return self._req("PUT", "/api/views", actor, json={"name": name, "config": config, "description": description})
+
+    def delete_view(self, name: str, actor: str) -> dict:
+        return self._req("DELETE", "/api/views", actor, params={"name": name})
+
+    def insights(self) -> dict:
+        return self._req("GET", "/api/insights")
 
 
 def backend_from_env() -> Backend:

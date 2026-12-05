@@ -118,8 +118,11 @@ Global: `--actor` (or `NOTTODO_ACTOR`), `NOTTODO_URL`, `NOTTODO_TOKEN`, `NOTTODO
 
 ### MCP tools
 `get_schema`, `list_tasks`, `get_task`, `create_task`, `update_task`, `upsert_task`,
-`decide_task`, `comment_task`, `task_history`, `next_up`, `set_focus`, `meta` — each with
-an `actor` argument and descriptions that explain the workflow (R3).
+`decide_task`, `move_task`, `comment_task`, `task_history`, `next_up`, `set_focus`, `meta`,
+`list_dimensions`, `list_views`, `save_view`, `delete_view`, `insights` — writes take an
+`actor` argument; descriptions explain the workflow (R3). Served over stdio (`nottodo mcp`)
+and over Streamable HTTP at `/mcp` (§6).
+REST additionally: `GET /api/dimensions`, `GET/PUT/DELETE /api/views`, `GET /api/insights`.
 
 ### REST
 `GET/POST /api/tasks`, `GET/PATCH /api/tasks/{id}`, `POST /api/tasks/upsert`,
@@ -148,7 +151,48 @@ tabs — **Next up** (ranked cards with score breakdown + agent focus marker), *
 Clicking a card opens a drawer with every dimension, decision buttons, comments and history.
 A quick-capture box adds to Inbox. Token prompt if the server requires one.
 
-## 6. Delivery
+## 6. Remote MCP (R24)
+The FastAPI server also serves the MCP tools over **Streamable HTTP at `/mcp`** (stateless
+mode), backed by the same `TaskService` in-process. So one deployed server gives every agent:
+web UI, REST and MCP. If `NOTTODO_API_TOKEN` is set, `/mcp` requires
+`Authorization: Bearer <token>` (and DNS-rebinding protection is relaxed because the token
+already protects it); without a token only localhost hosts are accepted.
+`NOTTODO_ALLOWED_HOSTS` (comma-separated) adds extra allowed `Host` headers.
+`nottodo mcp` (stdio) stays for agents that prefer a local process.
+
+## 7. Explore: any dimensions, 2D/3D (R25–R27)
+`TaskService.DIMENSIONS` is the catalogue of plottable dimensions, each `numeric` or
+`categorical` (ratings, score, effective urgency, days until due, estimate, people waiting, age,
+hindsight value; project, area, status, decision, assignee, context, energy, quadrant,
+requested by, source kind, hard deadline). Task views carry every dimension as a field.
+
+The **Explore** tab picks X, Y, optional Z (→ 3D), colour and size from that catalogue, plus a
+scope (open / closed / all). Categorical axes are laid out as bands, 1–5 ratings get a small
+deterministic jitter so equal tasks don't hide each other, and rating axes show the "≥ 4"
+threshold lines. Clicking a point opens the task. Rendering uses Plotly, served from the
+`plotly` Python package (no CDN).
+
+**Saved views** (`views` table: name, description, config, created_by) — built-in presets plus
+views saved by the human or by agents (`save_view` in MCP/CLI/REST). Config is validated against
+the dimension catalogue.
+
+## 8. Learning loop (R28)
+Feedback fields on tasks: `hindsight_value` (1–5, "how much did this matter, in hindsight?"),
+`hindsight_note`, and `drop_regretted` (for dropped tasks). The drawer asks for them on closed
+tasks; agents may ask the human and record them.
+
+`TaskService.insights()` computes from history:
+- outcomes: done / dropped / open, drop rate, median days to done, done late;
+- done vs dropped: mean of each rating for each group (what do I actually finish?);
+- **predictors**: correlation of each numeric dimension with `hindsight_value` (n shown),
+  and data-suggested score weights next to the current ones (shown, never auto-applied);
+- by area and project: done / dropped / open and mean hindsight value;
+- human overrides: decisions a human changed after an agent decided (agents learn from these);
+- regretted drops.
+Shown in the **Insights** tab and via `insights` in CLI/MCP/REST, so agents can calibrate
+their judgement. Changing the score weights from this data is a later, explicit step.
+
+## 9. Delivery
 * `uv`-managed Python ≥3.11 package; deps: fastapi, uvicorn, pydantic, typer, httpx, mcp.
 * `pytest` suite for model validation, scoring, service, REST, CLI and the HTTP backend.
 * `Dockerfile` for deployment (SQLite on a mounted volume). Deployment itself is a

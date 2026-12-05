@@ -73,10 +73,11 @@ async function load() {
     const all = new URLSearchParams(p); all.set("include_closed", "true");
     const nextP = new URLSearchParams(); nextP.set("limit", "12");
     for (const k of ["project", "area", "tag", "q"]) if (state.filters[k]) nextP.set(k, state.filters[k]);
-    const [tasks, next, meta, activity] = await Promise.all([
+    const [tasks, next, meta, activity, views, dims] = await Promise.all([
       api("/api/tasks?" + all), api("/api/next?" + nextP), api("/api/meta"), api("/api/activity?limit=12"),
+      api("/api/views"), state.dims ? Promise.resolve(state.dims) : api("/api/dimensions"),
     ]);
-    Object.assign(state, { tasks, next, meta, activity });
+    Object.assign(state, { tasks, next, meta, activity, views, dims });
     fillFilters();
     render();
     if (state.openId) openTask(state.openId, false);
@@ -212,12 +213,13 @@ function renderDropped() {
     <div class="dropped-list">${list.map((t) => `<div class="dropped-item">${card(t)}<div class="rationale">${esc(t.decision_rationale || "No reason given")}</div><div class="why">by ${esc(t.updated_by)} · ${esc(fmtWhen(t.updated_at))} · <a href="#" data-revive="${t.id}">bring back</a></div></div>`).join("") || '<div class="empty">Nothing dropped yet. Be brave.</div>'}</div>`;
 }
 
-const VIEWS = { next: renderNext, board: renderBoard, matrix: renderMatrix, upcoming: renderUpcoming, dropped: renderDropped };
+const VIEWS = { next: renderNext, board: renderBoard, matrix: renderMatrix, upcoming: renderUpcoming, dropped: renderDropped, explore: renderExplore, insights: renderInsights };
+const AFTER_RENDER = { board: wireBoard, explore: afterRenderExplore, insights: afterRenderInsights };
 
 function render() {
   document.querySelectorAll(".tabs button").forEach((b) => b.classList.toggle("active", b.dataset.view === state.view));
   $("#view").innerHTML = VIEWS[state.view]();
-  if (state.view === "board") wireBoard();
+  if (AFTER_RENDER[state.view]) AFTER_RENDER[state.view]();
 }
 
 // ---------- board drag & drop ----------
@@ -316,6 +318,15 @@ async function openTask(id, animate = true) {
       ["Links", t.links.length ? t.links.map((l) => `<a href="${esc(l.url)}" target="_blank" rel="noopener">${esc(l.label)}</a>`).join(", ") : null],
     ])}</div>
 
+    ${t.status === "done" || t.status === "dropped" ? `<div class="section"><h4>Hindsight — teaches your agents what matters</h4>
+      <p class="sub" style="margin:0 0 8px">${t.status === "done" ? "Now that it's done: how much did it really matter?" : "You dropped it. Looking back, how much did it matter?"}</p>
+      <div class="decide hindsight">${[1, 2, 3, 4, 5].map((n) => `<button data-hv="${n}" class="${t.hindsight_value === n ? "current" : ""}" title="${["", "not at all", "a little", "somewhat", "a lot", "hugely"][n]}">${n}</button>`).join("")}
+        ${t.status === "dropped" ? `<span class="spacer"></span><span class="sub" style="margin:0">Regret dropping it?</span>
+          <button data-regret="true" class="${t.drop_regretted === true ? "current" : ""}">yes</button><button data-regret="false" class="${t.drop_regretted === false ? "current" : ""}">no</button>` : ""}
+      </div>
+      ${t.hindsight_note ? `<p class="desc" style="margin:8px 0 0">${esc(t.hindsight_note)}</p>` : ""}
+    </div>` : ""}
+
     <div class="section"><h4>Comment</h4>
       <textarea id="comment-text" placeholder="Note for your agents…"></textarea>
       <div style="margin-top:6px"><button class="btn" id="comment-send">Add comment</button></div>
@@ -339,6 +350,12 @@ async function openTask(id, animate = true) {
     try { await api(`/api/tasks/${t.id}/decision`, { method: "POST", body: { decision, rationale } }); toast(`Decided: ${decision}`); load(); }
     catch (err) { toast(err.message, true); }
   });
+  const feedback = async (fields, msg) => {
+    try { await api(`/api/tasks/${t.id}`, { method: "PATCH", body: { fields, rationale: "Hindsight feedback" } }); toast(msg); load(); }
+    catch (err) { toast(err.message, true); }
+  };
+  document.querySelectorAll("[data-hv]").forEach((b) => b.onclick = () => feedback({ hindsight_value: Number(b.dataset.hv) }, `Hindsight value ${b.dataset.hv}/5 saved`));
+  document.querySelectorAll("[data-regret]").forEach((b) => b.onclick = () => feedback({ drop_regretted: b.dataset.regret === "true" }, "Saved"));
   $("#comment-send").onclick = async () => {
     const text = $("#comment-text").value.trim();
     if (!text) return;
@@ -393,5 +410,10 @@ $("#capture").addEventListener("submit", async (e) => {
 });
 
 if (VIEWS[location.hash.slice(1)]) state.view = location.hash.slice(1);
+window.addEventListener("hashchange", () => {
+  const v = location.hash.slice(1);
+  if (VIEWS[v] && v !== state.view) { state.view = v; render(); }
+});
 load();
-setInterval(() => { if (!document.hidden && !state.openId) load(); }, 30000);
+// auto-refresh, except on views where a refresh would reset what you're looking at
+setInterval(() => { if (!document.hidden && !state.openId && !["explore", "insights"].includes(state.view)) load(); }, 30000);

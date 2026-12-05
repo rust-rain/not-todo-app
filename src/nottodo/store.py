@@ -26,6 +26,10 @@ CREATE TABLE IF NOT EXISTS events (
     rationale TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_events_task ON events(task_id, id);
+CREATE TABLE IF NOT EXISTS views (
+    name TEXT PRIMARY KEY,
+    data TEXT NOT NULL
+);
 """
 
 
@@ -84,6 +88,19 @@ class Store:
 
     def all_tasks(self) -> list[dict]:
         return [json.loads(r["data"]) for r in self._conn.execute("SELECT data FROM tasks ORDER BY id")]
+
+    # saved views -----------------------------------------------------------
+    def save_view(self, data: dict) -> None:
+        self._conn.execute(
+            "INSERT INTO views (name, data) VALUES (?, ?) ON CONFLICT(name) DO UPDATE SET data=excluded.data",
+            (data["name"], json.dumps(data)),
+        )
+
+    def delete_view(self, name: str) -> bool:
+        return self._conn.execute("DELETE FROM views WHERE name=?", (name,)).rowcount > 0
+
+    def views(self) -> list[dict]:
+        return [json.loads(r["data"]) for r in self._conn.execute("SELECT data FROM views ORDER BY name")]
 
     # events ----------------------------------------------------------------
     def add_event(self, task_id: int, at: str, actor: str, action: str, changes: dict, rationale: str) -> None:

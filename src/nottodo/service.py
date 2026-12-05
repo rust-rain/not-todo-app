@@ -8,9 +8,14 @@ from typing import Any, Callable, Iterable
 
 from pydantic import ValidationError
 
+from .insights import compute as compute_insights
 from .models import (
+    CATEGORICAL_DIMENSIONS,
     CLOSED_STATUSES,
     EDITABLE_FIELDS,
+    NUMERIC_DIMENSIONS,
+    RATING_DIMENSIONS,
+    SavedView,
     Area,
     Context,
     Decision,
@@ -98,6 +103,10 @@ class TaskService:
         out = task.model_dump(mode="json")
         out["key"] = task.key
         out.update(assess(task, self.today()).to_dict())
+        # derived dimensions, so every plottable dimension is a plain field (see models.DIMENSIONS)
+        out["waiting_count"] = len(task.waiting_on_me)
+        out["age_days"] = (self.today() - task.created_at.date()).days
+        out["source_kind"] = task.source.kind.value
         return out
 
     def _check_dependencies(self, deps: Iterable[int], self_id: int | None = None) -> None:
@@ -360,6 +369,41 @@ class TaskService:
             )
         return views[:limit]
 
+    # saved views (Explore) -------------------------------------------------------
+    def list_views(self) -> list[dict]:
+        return [{**v, "builtin": True} for v in PRESET_VIEWS] + [
+            {**v, "builtin": False} for v in self.store.views()
+        ]
+
+    def save_view(self, name: str, config: dict, actor: str, description: str = "") -> dict:
+        actor = _require_actor(actor)
+        try:
+            view = SavedView(name=name.strip() if name else "", description=description, config=config)
+        except ValidationError as e:
+            raise InvalidInput("View is invalid. See `dimensions` for allowed axes.", _validation_details(e)) from None
+        if view.name in {p["name"] for p in PRESET_VIEWS}:
+            raise Conflict(f"'{view.name}' is a built-in view; pick another name.")
+        data = {
+            **view.model_dump(mode="json"),
+            "created_by": actor,
+            "updated_at": self.clock().isoformat(),
+        }
+        with self.store.transaction():
+            self.store.save_view(data)
+        return {**data, "builtin": False}
+
+    def delete_view(self, name: str, actor: str) -> dict:
+        _require_actor(actor)
+        with self.store.transaction():
+            if not self.store.delete_view(name):
+                raise NotFound(f"No saved view named '{name}'.")
+        return {"deleted": name}
+
+    # learning loop -----------------------------------------------------------------
+    def insights(self) -> dict:
+        tasks = [self.view(t) for t in self._tasks()]
+        return compute_insights(tasks, self.store.events(None, limit=10**9), WEIGHTS)
+
     def meta(self) -> dict:
         tasks = self._tasks()
         people: Counter[str] = Counter()
@@ -379,6 +423,41 @@ class TaskService:
         }
 
 
+def _preset(name: str, description: str, **config: Any) -> dict:
+    return {"name": name, "description": description, "config": {"z": None, "color": None, "size": None,
+                                                                   "scope": "open", **config}}
+
+
+PRESET_VIEWS = [
+    _preset("Eisenhower", "Importance vs urgency (incl. due date). Top right: do now.",
+            x="effective_urgency", y="importance", color="decision", size="score"),
+    _preset("Value vs effort", "Top left = quick wins, bottom right = money pits.",
+            x="effort", y="impact", color="project", size="importance"),
+    _preset("Projects by urgency", "Which project is burning?",
+            x="project", y="effective_urgency", color="area", size="importance"),
+    _preset("Projects by importance", "Where the important work sits.",
+            x="project", y="importance", color="decision", size="score"),
+    _preset("Cost of skipping vs deadline", "Left = due soon; top = expensive to skip.",
+            x="days_until_due", y="cost_of_inaction", color="area", size="score"),
+    _preset("People waiting", "Who is blocked on me, and how important is it?",
+            x="waiting_count", y="importance", color="project", size="effective_urgency"),
+    _preset("Areas of life", "How work is spread over life areas.",
+            x="area", y="score", color="decision", size="effort"),
+    _preset("3D: importance × urgency × effort", "Rotate to find important, urgent, cheap tasks.",
+            x="effective_urgency", y="importance", z="effort", color="decision", size="score"),
+    _preset("Hindsight: predicted vs real value", "Closed tasks: did importance predict value?",
+            x="importance", y="hindsight_value", color="status", size="impact", scope="closed"),
+]
+
+
+def dimensions() -> dict:
+    return {
+        "numeric": NUMERIC_DIMENSIONS,
+        "categorical": CATEGORICAL_DIMENSIONS,
+        "ratings_1_to_5": sorted(RATING_DIMENSIONS),
+    }
+
+
 def enums() -> dict:
     return {
         "status": [s.value for s in Status],
@@ -394,6 +473,7 @@ def schema() -> dict:
     return {
         "task_fields": TaskFields.model_json_schema(),
         "enums": enums(),
+        "plot_dimensions": dimensions(),
         "score_weights": WEIGHTS,
         "workflow": [
             "1. CAPTURE: create (or upsert with a stable external_key) with status 'inbox'.",
@@ -402,6 +482,9 @@ def schema() -> dict:
             "3. JUDGE: decide do | schedule | delegate | drop, always with a rationale. Be willing to drop: "
             "this is a not-to-do list.",
             "4. SELECT: set_focus with an ordered list of what the human should do next, with a rationale.",
+            "5. LEARN: after a task is done or dropped, ask the human how much it mattered and record "
+            "hindsight_value (1-5), hindsight_note and, for dropped tasks, drop_regretted. Read insights to "
+            "calibrate your judgement (what predicts value, where the human overrode agents).",
             "Every write needs an actor like 'claude-code@laptop'. Reads are free.",
         ],
     }

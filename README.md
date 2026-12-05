@@ -22,13 +22,17 @@ uv run nottodo serve         # http://127.0.0.1:8765
 
 Views: **Next up** (agent focus + ranked list with reasons), **Board** (Kanban, drag & drop),
 **Matrix** (Eisenhower), **Upcoming** (by due date + scheduled slots), **Not-to-do** (dropped,
-with why). Click any card for every dimension, the score breakdown, decision buttons and the
-full change history (who/what/why).
+with why), **Explore** (plot tasks on any 2 or 3 dimensions — project × urgency, importance ×
+effort, … — with colour and size; save views), **Insights** (what your history says really
+matters: predictors of hindsight value, agent decisions you overrode, regretted drops).
+Click any card for every dimension, the score breakdown, decision buttons, hindsight feedback
+and the full change history (who/what/why).
 
 ## Agent interfaces
 
 | | |
 |---|---|
+| MCP (remote, any machine) | `<server>/mcp` — `claude mcp add --transport http nottodo http://127.0.0.1:8765/mcp` (add `--header "Authorization: Bearer <token>"` when published) |
 | MCP (stdio) | `uv run nottodo mcp` — register: `claude mcp add nottodo -- uv --directory <repo> run nottodo mcp` |
 | CLI | `uv run nottodo --help` (JSON in/out) |
 | REST | `/api/*`, OpenAPI docs at `/docs` |
