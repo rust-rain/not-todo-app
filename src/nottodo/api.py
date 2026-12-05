@@ -77,6 +77,11 @@ class CommentBody(BaseModel):
     text: str
 
 
+class ImportBody(BaseModel):
+    tasks: list[Any]
+    rationale: str = "Imported"
+
+
 class FocusBody(BaseModel):
     task_ids: list[int] = Field(description="Ordered: first = do first")
     rationale: str
@@ -225,6 +230,16 @@ def create_app(
     @app.get("/api/insights", dependencies=[Auth])
     def insights() -> dict:
         return svc.insights()
+
+    @app.post("/api/import", dependencies=[Auth])
+    def import_tasks(body: ImportBody, who: Actor) -> dict:
+        """Create tasks from a list; items with external_key are upserted. Failures are reported per item."""
+        return svc.import_tasks(body.tasks, who, body.rationale)
+
+    @app.get("/api/export", dependencies=[Auth])
+    def export_tasks(include_closed: bool = True) -> dict:
+        """Every task's editable fields, in the format /api/import reads (backup, moving servers)."""
+        return svc.export_tasks(include_closed)
 
     @app.get("/static/vendor/plotly.min.js", include_in_schema=False)
     def plotly_js() -> FileResponse:

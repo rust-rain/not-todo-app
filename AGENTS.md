@@ -93,6 +93,13 @@ When a question comes up that a plot answers ("which project has the most urgent
 work?"), `save_view` it — e.g. `x=project, y=importance, color=decision, size=score` — and tell
 the human its name. Add `z` for 3D. Don't create near-duplicates of existing views (`list_views`).
 
+## Links for the human
+
+The web UI opens straight to what you're talking about, so put links in your summaries:
+`<server>/#next/12` (T-12 open in the drawer; any tab works: `#board/12`),
+`<server>/#explore?view=<view name>` (a saved or built-in view), or an ad-hoc plot:
+`<server>/#explore?x=project&y=importance&color=decision&size=score` (add `z=` for 3D).
+
 ## Recipes
 
 **"I want to do X"** → create with everything you know from the conversation; ask at most
@@ -131,4 +138,9 @@ nottodo update 12 -a codex@wsl --json '{"hindsight_value": 2, "hindsight_note": 
 nottodo insights
 nottodo dimensions
 nottodo save-view "Effort by area" --x area --y effort --color decision --size score -a codex@wsl
+nottodo import tasks.json -a codex@wsl   # JSON list; items with external_key are upserted
+nottodo export -o backup.json            # every task, in the format import reads
 ```
+
+Bulk imports: write the tasks to a JSON file (see `examples/sample-tasks.json`) and run
+`nottodo import`; it reports `created`, `updated` and `failed` (with the reason) per item.

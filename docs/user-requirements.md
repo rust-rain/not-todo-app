@@ -81,6 +81,11 @@ dimensions, tags and parameters per task — without burdening me.
   capture hindsight feedback on finished and dropped tasks, and show which dimensions actually
   predict value, how agents' judgement compares to mine, and where my time went.
 
+### Presentation (third request)
+- **R29** The GitHub repository looks clean and professional: screenshots of the app, sample data,
+  ideas for how to use it, and whatever else a well-kept project has. Gaps are collected, specified
+  ([repo-polish-spec.md](repo-polish-spec.md)) and fixed in the same pull request.
+
 ## Out of scope for this iteration
 - Multi-user accounts / sharing with other humans.
 - The app itself logging into Gmail/Google Calendar (agents already have those connectors;

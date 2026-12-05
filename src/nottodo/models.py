@@ -183,7 +183,7 @@ class TaskFields(BaseModel):
         return v or None
 
     @model_validator(mode="after")
-    def _check(self) -> "TaskFields":
+    def _check(self) -> TaskFields:
         if self.decision != Decision.undecided and not self.decision_rationale.strip():
             raise ValueError("decision_rationale is required when decision is not 'undecided'")
         if self.scheduled_start and self.scheduled_end and self.scheduled_end <= self.scheduled_start:
@@ -238,7 +238,15 @@ CATEGORICAL_DIMENSIONS: dict[str, str] = {
     "source_kind": "Source",
     "hard_deadline": "Hard deadline",
 }
-RATING_DIMENSIONS = {"importance", "urgency", "effective_urgency", "impact", "effort", "cost_of_inaction", "hindsight_value"}
+RATING_DIMENSIONS = {
+    "importance",
+    "urgency",
+    "effective_urgency",
+    "impact",
+    "effort",
+    "cost_of_inaction",
+    "hindsight_value",
+}
 DIMENSIONS = {**NUMERIC_DIMENSIONS, **CATEGORICAL_DIMENSIONS}
 
 
@@ -254,7 +262,7 @@ class ViewConfig(BaseModel):
     scope: str = Field("open", pattern="^(open|closed|all)$")
 
     @model_validator(mode="after")
-    def _known(self) -> "ViewConfig":
+    def _known(self) -> ViewConfig:
         for name in ("x", "y", "z", "color"):
             v = getattr(self, name)
             if v is not None and v not in DIMENSIONS:

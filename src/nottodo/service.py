@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 from collections import Counter
+from collections.abc import Callable, Iterable
 from datetime import date, datetime
-from typing import Any, Callable, Iterable
+from typing import Any
 
 from pydantic import ValidationError
 
@@ -15,11 +16,11 @@ from .models import (
     EDITABLE_FIELDS,
     NUMERIC_DIMENSIONS,
     RATING_DIMENSIONS,
-    SavedView,
     Area,
     Context,
     Decision,
     Energy,
+    SavedView,
     SourceKind,
     Status,
     Task,
@@ -67,7 +68,9 @@ def _validate(fields: dict) -> TaskFields:
     try:
         return TaskFields.model_validate(fields)
     except ValidationError as e:
-        raise InvalidInput("Task data is invalid. Run `nottodo schema` for allowed fields and values.", _validation_details(e)) from None
+        raise InvalidInput(
+            "Task data is invalid. Run `nottodo schema` for allowed fields and values.", _validation_details(e)
+        ) from None
 
 
 def _require_actor(actor: str | None) -> str:
@@ -129,7 +132,11 @@ class TaskService:
             fields["decision"] = Decision.drop.value
             if not fields.get("decision_rationale"):
                 fields["decision_rationale"] = rationale or f"Moved to dropped by {actor}"
-        elif decision_changed and before.get("status") == Status.dropped.value and fields["status"] == Status.dropped.value:
+        elif (
+            decision_changed
+            and before.get("status") == Status.dropped.value
+            and fields["status"] == Status.dropped.value
+        ):
             # un-dropping via a new decision
             fields["status"] = Status.backlog.value
         elif (
@@ -332,7 +339,15 @@ class TaskService:
                 continue
             if q:
                 hay = " ".join(
-                    [t.title, t.description, t.outcome, t.project or "", t.helps_with, " ".join(t.tags), " ".join(t.goals)]
+                    [
+                        t.title,
+                        t.description,
+                        t.outcome,
+                        t.project or "",
+                        t.helps_with,
+                        " ".join(t.tags),
+                        " ".join(t.goals),
+                    ]
                 ).lower()
                 if not all(word in hay for word in q.lower().split()):
                     continue
@@ -371,9 +386,7 @@ class TaskService:
 
     # saved views (Explore) -------------------------------------------------------
     def list_views(self) -> list[dict]:
-        return [{**v, "builtin": True} for v in PRESET_VIEWS] + [
-            {**v, "builtin": False} for v in self.store.views()
-        ]
+        return [{**v, "builtin": True} for v in PRESET_VIEWS] + [{**v, "builtin": False} for v in self.store.views()]
 
     def save_view(self, name: str, config: dict, actor: str, description: str = "") -> dict:
         actor = _require_actor(actor)
@@ -398,6 +411,47 @@ class TaskService:
             if not self.store.delete_view(name):
                 raise NotFound(f"No saved view named '{name}'.")
         return {"deleted": name}
+
+    # import / export ---------------------------------------------------------------
+    def import_tasks(self, items: Any, actor: str, rationale: str = "Imported") -> dict:
+        """Create tasks from a list of field objects; items with external_key are upserted.
+        One bad item doesn't stop the rest: failures are reported with their index."""
+        actor = _require_actor(actor)
+        if isinstance(items, dict) and isinstance(items.get("tasks"), list):
+            items = items["tasks"]
+        if not isinstance(items, list):
+            raise InvalidInput('Import expects a JSON list of tasks, or {"tasks": [...]}.')
+        created, updated, failed = [], [], []
+        for i, fields in enumerate(items):
+            try:
+                if not isinstance(fields, dict):
+                    raise InvalidInput("Each task must be an object.")
+                if fields.get("external_key"):
+                    task, was_created = self.upsert(fields, actor, rationale)
+                else:
+                    task, was_created = self.create(fields, actor, rationale), True
+                (created if was_created else updated).append(task.key)
+            except NotToDoError as e:
+                failed.append(
+                    {
+                        "index": i,
+                        "title": (fields or {}).get("title") if isinstance(fields, dict) else None,
+                        "error": e.message,
+                        "details": e.details,
+                    }
+                )
+        return {"created": created, "updated": updated, "failed": failed}
+
+    def export_tasks(self, include_closed: bool = True) -> dict:
+        """Every task's editable fields (defaults omitted), in the format import_tasks reads."""
+        defaults = TaskFields(title="-").model_dump(mode="json")
+        out = []
+        for t in self._tasks():
+            if not include_closed and t.status in CLOSED_STATUSES:
+                continue
+            data = t.model_dump(mode="json", include=EDITABLE_FIELDS)
+            out.append({k: v for k, v in data.items() if k == "title" or v != defaults.get(k)})
+        return {"version": 1, "exported_at": self.clock().isoformat(), "tasks": out}
 
     # learning loop -----------------------------------------------------------------
     def insights(self) -> dict:
@@ -424,29 +478,83 @@ class TaskService:
 
 
 def _preset(name: str, description: str, **config: Any) -> dict:
-    return {"name": name, "description": description, "config": {"z": None, "color": None, "size": None,
-                                                                   "scope": "open", **config}}
+    return {
+        "name": name,
+        "description": description,
+        "config": {"z": None, "color": None, "size": None, "scope": "open", **config},
+    }
 
 
 PRESET_VIEWS = [
-    _preset("Eisenhower", "Importance vs urgency (incl. due date). Top right: do now.",
-            x="effective_urgency", y="importance", color="decision", size="score"),
-    _preset("Value vs effort", "Top left = quick wins, bottom right = money pits.",
-            x="effort", y="impact", color="project", size="importance"),
-    _preset("Projects by urgency", "Which project is burning?",
-            x="project", y="effective_urgency", color="area", size="importance"),
-    _preset("Projects by importance", "Where the important work sits.",
-            x="project", y="importance", color="decision", size="score"),
-    _preset("Cost of skipping vs deadline", "Left = due soon; top = expensive to skip.",
-            x="days_until_due", y="cost_of_inaction", color="area", size="score"),
-    _preset("People waiting", "Who is blocked on me, and how important is it?",
-            x="waiting_count", y="importance", color="project", size="effective_urgency"),
-    _preset("Areas of life", "How work is spread over life areas.",
-            x="area", y="score", color="decision", size="effort"),
-    _preset("3D: importance × urgency × effort", "Rotate to find important, urgent, cheap tasks.",
-            x="effective_urgency", y="importance", z="effort", color="decision", size="score"),
-    _preset("Hindsight: predicted vs real value", "Closed tasks: did importance predict value?",
-            x="importance", y="hindsight_value", color="status", size="impact", scope="closed"),
+    _preset(
+        "Eisenhower",
+        "Importance vs urgency (incl. due date). Top right: do now.",
+        x="effective_urgency",
+        y="importance",
+        color="decision",
+        size="score",
+    ),
+    _preset(
+        "Value vs effort",
+        "Top left = quick wins, bottom right = money pits.",
+        x="effort",
+        y="impact",
+        color="project",
+        size="importance",
+    ),
+    _preset(
+        "Projects by urgency",
+        "Which project is burning?",
+        x="project",
+        y="effective_urgency",
+        color="area",
+        size="importance",
+    ),
+    _preset(
+        "Projects by importance",
+        "Where the important work sits.",
+        x="project",
+        y="importance",
+        color="decision",
+        size="score",
+    ),
+    _preset(
+        "Cost of skipping vs deadline",
+        "Left = due soon; top = expensive to skip.",
+        x="days_until_due",
+        y="cost_of_inaction",
+        color="area",
+        size="score",
+    ),
+    _preset(
+        "People waiting",
+        "Who is blocked on me, and how important is it?",
+        x="waiting_count",
+        y="importance",
+        color="project",
+        size="effective_urgency",
+    ),
+    _preset(
+        "Areas of life", "How work is spread over life areas.", x="area", y="score", color="decision", size="effort"
+    ),
+    _preset(
+        "3D: importance × urgency × effort",
+        "Rotate to find important, urgent, cheap tasks.",
+        x="effective_urgency",
+        y="importance",
+        z="effort",
+        color="decision",
+        size="score",
+    ),
+    _preset(
+        "Hindsight: predicted vs real value",
+        "Closed tasks: did importance predict value?",
+        x="importance",
+        y="hindsight_value",
+        color="status",
+        size="impact",
+        scope="closed",
+    ),
 ]
 
 
@@ -478,7 +586,8 @@ def schema() -> dict:
         "workflow": [
             "1. CAPTURE: create (or upsert with a stable external_key) with status 'inbox'.",
             "2. ENRICH: fill as many dimensions as you can justify: due_date, importance, urgency, impact, effort, "
-            "cost_of_inaction (+ _note), assignee, requested_by, waiting_on_me, project, area, goals, helps_with, tags, source.",
+            "cost_of_inaction (+ _note), assignee, requested_by, waiting_on_me, project, area, goals, helps_with, "
+            "tags, source.",
             "3. JUDGE: decide do | schedule | delegate | drop, always with a rationale. Be willing to drop: "
             "this is a not-to-do list.",
             "4. SELECT: set_focus with an ordered list of what the human should do next, with a rationale.",

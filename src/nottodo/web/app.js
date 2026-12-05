@@ -263,6 +263,7 @@ function describeChange(field, [a, b]) {
 
 async function openTask(id, animate = true) {
   state.openId = id;
+  window.history.replaceState(null, "", `#${state.view}/${id}`);
   let t, events;
   try { [t, events] = await Promise.all([api(`/api/tasks/${id}`), api(`/api/tasks/${id}/events`)]); }
   catch (e) { toast(e.message, true); return; }
@@ -365,6 +366,7 @@ async function openTask(id, animate = true) {
 }
 
 function closeDrawer() {
+  if (state.openId !== null) window.history.replaceState(null, "", `#${state.view}`);
   state.openId = null;
   $("#drawer").classList.remove("open"); $("#scrim").classList.remove("open"); $("#drawer").setAttribute("aria-hidden", "true");
 }
@@ -409,11 +411,23 @@ $("#capture").addEventListener("submit", async (e) => {
   } catch (err) { toast(err.message, true); }
 });
 
-if (VIEWS[location.hash.slice(1)]) state.view = location.hash.slice(1);
-window.addEventListener("hashchange", () => {
-  const v = location.hash.slice(1);
-  if (VIEWS[v] && v !== state.view) { state.view = v; render(); }
-});
+// Deep links: #board, #board/12 (task T-12 open), #explore?x=importance&y=effort, #explore?view=<name>
+function parseHash() {
+  const [path, query = ""] = decodeURIComponent(location.hash.slice(1)).split("?");
+  const [view, id] = path.split("/");
+  return { view: VIEWS[view] ? view : null, id: Number(id) || null, params: new URLSearchParams(query) };
+}
+function applyHash(initial = false) {
+  const h = parseHash();
+  if (h.view === "explore" && [...h.params.keys()].length) applyExploreParams(h.params);
+  const viewChanged = h.view && (h.view !== state.view || h.view === "explore");
+  if (h.view) state.view = h.view;
+  if (!initial && viewChanged) render();
+  if (h.id && h.id !== state.openId) openTask(h.id);
+  else if (!h.id && state.openId !== null && !initial) closeDrawer();
+}
+window.addEventListener("hashchange", () => applyHash());
+applyHash(true);
 load();
 // auto-refresh, except on views where a refresh would reset what you're looking at
 setInterval(() => { if (!document.hidden && !state.openId && !["explore", "insights"].includes(state.view)) load(); }, 30000);

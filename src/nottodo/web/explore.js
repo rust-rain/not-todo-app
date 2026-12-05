@@ -37,6 +37,18 @@ function exploreState() {
   }
   return state.explore;
 }
+// Deep link: #explore?view=<name> or #explore?x=..&y=..&z=..&color=..&size=..&scope=..
+function applyExploreParams(params) {
+  const ex = exploreState();
+  if (params.get("view")) {
+    // views load asynchronously; resolved in renderExplore once they are there
+    ex.pendingView = params.get("view");
+    return;
+  }
+  const config = { ...DEFAULT_EXPLORE };
+  for (const k of Object.keys(DEFAULT_EXPLORE)) if (params.has(k)) config[k] = params.get(k) || null;
+  ex.config = config; ex.viewName = ""; persistExplore();
+}
 function persistExplore() {
   localStorage.setItem("nottodo_explore", JSON.stringify({ config: state.explore.config, viewName: state.explore.viewName }));
 }
@@ -48,7 +60,7 @@ const isRating = (d) => !!(state.dims && state.dims.ratings_1_to_5.includes(d));
 function jitter(id, salt) {
   // deterministic pseudo-random in [-1, 1] so points don't jump on refresh
   let h = (id * 2654435761 + salt.length * 97 + salt.charCodeAt(0) * 31) >>> 0;
-  h ^= h >>> 15; h = Math.imul(h, 2246822507) >>> 0; h ^= h >>> 13;
+  h = (h ^ (h >>> 15)) >>> 0; h = Math.imul(h, 2246822507) >>> 0; h = (h ^ (h >>> 13)) >>> 0;
   return ((h % 2001) / 1000) - 1;
 }
 
@@ -98,6 +110,11 @@ function scopedTasks(scope) {
 function renderExplore() {
   const ex = exploreState();
   if (!state.dims || !state.views) return `<div class="empty">Loading…</div>`;
+  if (ex.pendingView) {
+    const v = state.views.find((x) => x.name.toLowerCase() === ex.pendingView.toLowerCase());
+    if (v) { ex.config = { ...DEFAULT_EXPLORE, ...v.config }; ex.viewName = v.name; persistExplore(); }
+    ex.pendingView = null;
+  }
   const c = ex.config;
   const dimOptions = (sel, { allowNone = false, numericOnly = false } = {}) => {
     const groups = [["Numeric", state.dims.numeric], ...(numericOnly ? [] : [["Categorical", state.dims.categorical]])];

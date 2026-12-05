@@ -136,3 +136,6 @@ dmypy.json
 cython_debug/
 # local task store
 data/
+
+# tool caches
+.ruff_cache/

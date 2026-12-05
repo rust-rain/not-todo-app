@@ -24,8 +24,16 @@ def test_due_urgency_bands():
 def test_score_bounds_and_breakdown_sums():
     lo = assess(make(importance=1, urgency=1, impact=1, cost_of_inaction=1, effort=5), TODAY)
     hi = assess(
-        make(importance=5, urgency=5, impact=5, cost_of_inaction=5, effort=1, waiting_on_me=["a", "b", "c"],
-             hard_deadline=True, due_date=date(2026, 12, 6)),
+        make(
+            importance=5,
+            urgency=5,
+            impact=5,
+            cost_of_inaction=5,
+            effort=1,
+            waiting_on_me=["a", "b", "c"],
+            hard_deadline=True,
+            due_date=date(2026, 12, 6),
+        ),
         TODAY,
     )
     assert lo.score == 0 and hi.score == 100

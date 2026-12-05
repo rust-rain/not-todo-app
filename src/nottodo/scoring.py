@@ -93,7 +93,11 @@ def assess(task: Task, today: date | None = None) -> Assessment:
         f"{n_waiting} waiting on me" + (f": {', '.join(task.waiting_on_me)}" if n_waiting else ""),
     )
     deadline_close = task.hard_deadline and days is not None and days <= 7
-    add("hard_deadline", 1.0 if deadline_close else 0.0, "hard deadline within 7 days" if deadline_close else "no hard deadline this week")
+    add(
+        "hard_deadline",
+        1.0 if deadline_close else 0.0,
+        "hard deadline within 7 days" if deadline_close else "no hard deadline this week",
+    )
 
     score = round(sum(p for _, p, _ in parts), 1)
     important = task.importance >= 4 or task.impact >= 4

@@ -1,4 +1,4 @@
-# Spec — Agent-Managed Not-To-Do App (v0.2)
+# Spec — Agent-Managed Not-To-Do App (v0.3)
 
 Implements [user-requirements.md](user-requirements.md). Requirement IDs (R#) are referenced inline.
 
@@ -113,7 +113,8 @@ list atomically and moves those tasks to `next`.
 `get ID` · `add --json '{…}'` (or stdin) · `update ID --json '{…}' [--rationale]` ·
 `upsert --json '{…}'` (requires `external_key`) · `decide ID do|schedule|delegate|drop --rationale` ·
 `move ID STATUS` · `comment ID TEXT` · `history ID` · `next [--limit]` ·
-`focus ID… --rationale` · `meta` · `serve` · `mcp` · `seed-demo` · `ics`.
+`focus ID… --rationale` · `meta` · `serve` · `mcp` · `seed-demo` · `ics` ·
+`import FILE` (JSON list; `external_key` items upserted) · `export [-o FILE] [--open-only]`.
 Global: `--actor` (or `NOTTODO_ACTOR`), `NOTTODO_URL`, `NOTTODO_TOKEN`, `NOTTODO_DB`.
 
 ### MCP tools
@@ -127,7 +128,8 @@ REST additionally: `GET /api/dimensions`, `GET/PUT/DELETE /api/views`, `GET /api
 ### REST
 `GET/POST /api/tasks`, `GET/PATCH /api/tasks/{id}`, `POST /api/tasks/upsert`,
 `POST /api/tasks/{id}/decision`, `POST /api/tasks/{id}/comments`, `GET /api/tasks/{id}/events`,
-`GET /api/next`, `PUT /api/focus`, `GET /api/schema`, `GET /api/meta`, `GET /calendar.ics`.
+`GET /api/next`, `PUT /api/focus`, `GET /api/schema`, `GET /api/meta`, `POST /api/import`,
+`GET /api/export`, `GET /calendar.ics`.
 Actor via `X-Actor` header (required on writes). If `NOTTODO_API_TOKEN` is set, all `/api`
 routes require `Authorization: Bearer <token>`; the ICS feed accepts `?token=` (R22).
 
@@ -150,6 +152,9 @@ tabs — **Next up** (ranked cards with score breakdown + agent focus marker), *
 **Upcoming** (overdue / this week / later, plus scheduled slots), **Not-to-do**.
 Clicking a card opens a drawer with every dimension, decision buttons, comments and history.
 A quick-capture box adds to Inbox. Token prompt if the server requires one.
+The URL hash is a deep link: `#<tab>`, `#<tab>/<task id>` (drawer open), and
+`#explore?view=<name>` or `#explore?x=…&y=…&z=…&color=…&size=…&scope=…`, so agents can link the
+human straight to a task or a plot ([repo-polish-spec.md](repo-polish-spec.md)).
 
 ## 6. Remote MCP (R24)
 The FastAPI server also serves the MCP tools over **Streamable HTTP at `/mcp`** (stateless
@@ -193,8 +198,9 @@ Shown in the **Insights** tab and via `insights` in CLI/MCP/REST, so agents can 
 their judgement. Changing the score weights from this data is a later, explicit step.
 
 ## 9. Delivery
-* `uv`-managed Python ≥3.11 package; deps: fastapi, uvicorn, pydantic, typer, httpx, mcp.
-* `pytest` suite for model validation, scoring, service, REST, CLI and the HTTP backend.
+* `uv`-managed Python ≥3.11 package; deps: fastapi, uvicorn, pydantic, typer, httpx, mcp, plotly.
+* `pytest` suite for model validation, scoring, service, REST, CLI and the HTTP backend; `ruff`;
+  GitHub Actions CI (lint, tests on 3.11–3.13, CLI smoke test, Docker build). MIT license.
 * `Dockerfile` for deployment (SQLite on a mounted volume). Deployment itself is a
   follow-up decision for the owner (host, domain, token).
 * `nottodo seed-demo` fills a realistic demo board for review.

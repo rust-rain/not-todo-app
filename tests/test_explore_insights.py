@@ -86,8 +86,16 @@ def test_insights_learn_from_outcomes(svc):
     assert top["dimension"] in ("importance", "effort") and abs(top["r"]) == 1.0
     assert ins["suggested_weights"] is None  # < 8 rated tasks
     assert [x["key"] for x in ins["regretted_drops"]] == [f"T-{d.id}"]
-    assert ins["overrides"] == [{"task_id": o.id, "agent": "codex", "agent_decision": "drop",
-                                 "human_decision": "do", "at": ins["overrides"][0]["at"], "why": "I want it"}]
+    assert ins["overrides"] == [
+        {
+            "task_id": o.id,
+            "agent": "codex",
+            "agent_decision": "drop",
+            "human_decision": "do",
+            "at": ins["overrides"][0]["at"],
+            "why": "I want it",
+        }
+    ]
     assert any("importance" in f or "effort" in f for f in ins["findings"])
 
 
@@ -132,8 +140,10 @@ def _body(resp):
     return json.loads(text)
 
 
-INIT = _rpc("initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
-                           "clientInfo": {"name": "pytest", "version": "1"}})
+INIT = _rpc(
+    "initialize",
+    {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "pytest", "version": "1"}},
+)
 
 
 def test_remote_mcp_requires_token(svc):
@@ -148,10 +158,22 @@ def test_remote_mcp_tools_share_the_store(svc):
     auth = {**MCP_HEADERS, "Authorization": "Bearer tok"}
     with TestClient(create_app(svc, token="tok")) as c:
         c.post("/mcp", json=INIT, headers=auth)
-        names = {t["name"] for t in _body(c.post("/mcp", json=_rpc("tools/list", id_=2), headers=auth))["result"]["tools"]}
+        names = {
+            t["name"] for t in _body(c.post("/mcp", json=_rpc("tools/list", id_=2), headers=auth))["result"]["tools"]
+        }
         assert {"create_task", "save_view", "insights", "next_up"} <= names
-        r = c.post("/mcp", headers=auth, json=_rpc("tools/call", {"name": "create_task", "arguments": {
-            "fields": {"title": "from a remote agent"}, "actor": "openclaw@server"}}, id_=3))
+        r = c.post(
+            "/mcp",
+            headers=auth,
+            json=_rpc(
+                "tools/call",
+                {
+                    "name": "create_task",
+                    "arguments": {"fields": {"title": "from a remote agent"}, "actor": "openclaw@server"},
+                },
+                id_=3,
+            ),
+        )
         assert r.status_code == 200, r.text
     assert svc.list()[0]["created_by"] == "openclaw@server"
 

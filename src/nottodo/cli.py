@@ -9,7 +9,7 @@ import json
 import os
 import sys
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any
 
 import typer
 
@@ -92,21 +92,28 @@ def meta() -> None:
 
 @app.command("list")
 def list_(
-    status: Optional[list[str]] = typer.Option(None, "--status", "-s", help="Repeatable"),
-    project: Optional[str] = None,
-    area: Optional[str] = None,
-    assignee: Optional[str] = None,
-    tag: Optional[str] = None,
-    q: Optional[str] = typer.Option(None, "--q", help="Full-text search"),
-    decision: Optional[str] = None,
+    status: list[str] | None = typer.Option(None, "--status", "-s", help="Repeatable"),
+    project: str | None = None,
+    area: str | None = None,
+    assignee: str | None = None,
+    tag: str | None = None,
+    q: str | None = typer.Option(None, "--q", help="Full-text search"),
+    decision: str | None = None,
     include_closed: bool = typer.Option(False, "--include-closed"),
     sort: str = typer.Option("score", help="score | due | id"),
     brief: bool = typer.Option(False, "--brief", help="Only key fields"),
 ) -> None:
     """List tasks (open ones by default), sorted by score."""
     tasks = backend().list_tasks(
-        status=status, project=project, area=area, assignee=assignee, tag=tag, q=q,
-        decision=decision, include_closed=include_closed, sort=sort,
+        status=status,
+        project=project,
+        area=area,
+        assignee=assignee,
+        tag=tag,
+        q=q,
+        decision=decision,
+        include_closed=include_closed,
+        sort=sort,
     )
     if brief:
         tasks = [
@@ -123,21 +130,21 @@ def get(task_id: int) -> None:
 
 
 @app.command()
-def add(json_: Optional[str] = JsonOpt, actor: Optional[str] = ActorOpt, rationale: str = RationaleOpt) -> None:
+def add(json_: str | None = JsonOpt, actor: str | None = ActorOpt, rationale: str = RationaleOpt) -> None:
     """Create a task from a JSON object of fields."""
     out(backend().create_task(read_json(json_), who(actor), rationale))
 
 
 @app.command()
 def update(
-    task_id: int, json_: Optional[str] = JsonOpt, actor: Optional[str] = ActorOpt, rationale: str = RationaleOpt
+    task_id: int, json_: str | None = JsonOpt, actor: str | None = ActorOpt, rationale: str = RationaleOpt
 ) -> None:
     """Change some fields of a task (partial update)."""
     out(backend().update_task(task_id, read_json(json_), who(actor), rationale))
 
 
 @app.command()
-def upsert(json_: Optional[str] = JsonOpt, actor: Optional[str] = ActorOpt, rationale: str = RationaleOpt) -> None:
+def upsert(json_: str | None = JsonOpt, actor: str | None = ActorOpt, rationale: str = RationaleOpt) -> None:
     """Create or update by external_key (idempotent imports from email, calendar, earnings…)."""
     out(backend().upsert_task(read_json(json_), who(actor), rationale))
 
@@ -147,26 +154,26 @@ def decide(
     task_id: int,
     decision: str = typer.Argument(..., help="do | schedule | delegate | drop | undecided"),
     rationale: str = typer.Option(..., "--rationale", "-r", help="Why (required)"),
-    actor: Optional[str] = ActorOpt,
+    actor: str | None = ActorOpt,
 ) -> None:
     """Make the call on a task. `drop` puts it on the not-to-do list."""
     out(backend().decide(task_id, decision, rationale, who(actor)))
 
 
 @app.command()
-def move(task_id: int, status: str, actor: Optional[str] = ActorOpt, rationale: str = RationaleOpt) -> None:
+def move(task_id: int, status: str, actor: str | None = ActorOpt, rationale: str = RationaleOpt) -> None:
     """Move a task to another Kanban column (status)."""
     out(backend().move(task_id, status, who(actor), rationale))
 
 
 @app.command()
-def done(task_id: int, actor: Optional[str] = ActorOpt, rationale: str = RationaleOpt) -> None:
+def done(task_id: int, actor: str | None = ActorOpt, rationale: str = RationaleOpt) -> None:
     """Mark a task done."""
     out(backend().move(task_id, "done", who(actor), rationale))
 
 
 @app.command()
-def comment(task_id: int, text: str, actor: Optional[str] = ActorOpt) -> None:
+def comment(task_id: int, text: str, actor: str | None = ActorOpt) -> None:
     """Add a note to a task's history."""
     out(backend().comment(task_id, text, who(actor)))
 
@@ -180,8 +187,8 @@ def history(task_id: int) -> None:
 @app.command("next")
 def next_(
     limit: int = typer.Option(10, "--limit", "-n"),
-    project: Optional[str] = None,
-    area: Optional[str] = None,
+    project: str | None = None,
+    area: str | None = None,
 ) -> None:
     """What the human should do next: agent focus first, then by score."""
     out(backend().next_up(limit, project=project, area=area))
@@ -191,7 +198,7 @@ def next_(
 def focus(
     task_ids: list[int] = typer.Argument(..., help="Ordered task ids, first = do first"),
     rationale: str = typer.Option(..., "--rationale", "-r"),
-    actor: Optional[str] = ActorOpt,
+    actor: str | None = ActorOpt,
 ) -> None:
     """Replace the focus list (what the human does next, in order)."""
     out(backend().set_focus(task_ids, rationale, who(actor)))
@@ -220,12 +227,12 @@ def save_view(
     name: str,
     x: str = typer.Option(..., "--x"),
     y: str = typer.Option(..., "--y"),
-    z: Optional[str] = typer.Option(None, "--z", help="Set for a 3D view"),
-    color: Optional[str] = None,
-    size: Optional[str] = None,
+    z: str | None = typer.Option(None, "--z", help="Set for a 3D view"),
+    color: str | None = None,
+    size: str | None = None,
     scope: str = typer.Option("open", help="open | closed | all"),
     description: str = "",
-    actor: Optional[str] = ActorOpt,
+    actor: str | None = ActorOpt,
 ) -> None:
     """Save an Explore view, e.g. `save-view 'Value vs effort' --x effort --y impact --color project`."""
     config = {"x": x, "y": y, "z": z, "color": color, "size": size, "scope": scope}
@@ -233,13 +240,45 @@ def save_view(
 
 
 @app.command("delete-view")
-def delete_view(name: str, actor: Optional[str] = ActorOpt) -> None:
+def delete_view(name: str, actor: str | None = ActorOpt) -> None:
     """Delete a saved view."""
     out(backend().delete_view(name, who(actor)))
 
 
+@app.command("import")
+def import_(
+    file: str = typer.Argument(..., help="JSON file (a list of tasks or {\"tasks\": [...]}); '-' reads stdin"),
+    actor: str | None = ActorOpt,
+    rationale: str = typer.Option("Imported", "--rationale", "-r"),
+) -> None:
+    """Import tasks from JSON. Items with external_key are upserted (re-running is safe)."""
+    raw = sys.stdin.read() if file == "-" else Path(file).read_text(encoding="utf-8")
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError as e:
+        fail(f"Invalid JSON: {e}")
+    result = backend().import_tasks(data, who(actor), rationale)
+    out(result)
+    if result["failed"]:
+        raise typer.Exit(1)
+
+
 @app.command()
-def ics(output: Optional[Path] = typer.Option(None, "--output", "-o")) -> None:
+def export(
+    output: Path | None = typer.Option(None, "--output", "-o", help="Write to this file instead of stdout"),
+    open_only: bool = typer.Option(False, "--open-only", help="Skip done and dropped tasks"),
+) -> None:
+    """Export every task's fields as JSON (backup; `nottodo import` reads it back)."""
+    data = backend().export_tasks(include_closed=not open_only)
+    if output:
+        output.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        out({"written": str(output), "tasks": len(data["tasks"])})
+    else:
+        out(data)
+
+
+@app.command()
+def ics(output: Path | None = typer.Option(None, "--output", "-o")) -> None:
     """Export an iCalendar file of due dates and scheduled slots."""
     body = backend().ics()
     if output:

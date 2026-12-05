@@ -59,8 +59,16 @@ def build(backend: Backend | None = None) -> MCPServer:
     ) -> list[dict] | dict:
         """List tasks (open by default) with score, quadrant and suggested decision. sort: score|due|id."""
         return call(
-            b.list_tasks, status=status, project=project, area=area, assignee=assignee, tag=tag, q=q,
-            decision=decision, include_closed=include_closed, sort=sort,
+            b.list_tasks,
+            status=status,
+            project=project,
+            area=area,
+            assignee=assignee,
+            tag=tag,
+            q=q,
+            decision=decision,
+            include_closed=include_closed,
+            sort=sort,
         )
 
     @mcp.tool()
@@ -130,8 +138,17 @@ def build(backend: Backend | None = None) -> MCPServer:
         return call(b.list_views)
 
     @mcp.tool()
-    def save_view(name: str, x: str, y: str, actor: str, z: str | None = None, color: str | None = None,
-                  size: str | None = None, scope: str = "open", description: str = "") -> dict:
+    def save_view(
+        name: str,
+        x: str,
+        y: str,
+        actor: str,
+        z: str | None = None,
+        color: str | None = None,
+        size: str | None = None,
+        scope: str = "open",
+        description: str = "",
+    ) -> dict:
         """Save (or replace) an Explore view the human can open in the UI. Axes are names from
         list_dimensions; set z for a 3D plot; size must be numeric; scope: open | closed | all.
         Example: name='Deep work by project', x='project', y='impact', color='context', size='effort'."""

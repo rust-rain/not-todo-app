@@ -36,6 +36,8 @@ class Backend(Protocol):
     def save_view(self, name: str, config: dict, actor: str, description: str = "") -> dict: ...
     def delete_view(self, name: str, actor: str) -> dict: ...
     def insights(self) -> dict: ...
+    def import_tasks(self, items: Any, actor: str, rationale: str = "Imported") -> dict: ...
+    def export_tasks(self, include_closed: bool = True) -> dict: ...
 
 
 class LocalBackend:
@@ -99,6 +101,12 @@ class LocalBackend:
 
     def insights(self) -> dict:
         return self.svc.insights()
+
+    def import_tasks(self, items: Any, actor: str, rationale: str = "Imported") -> dict:
+        return self.svc.import_tasks(items, actor, rationale)
+
+    def export_tasks(self, include_closed: bool = True) -> dict:
+        return self.svc.export_tasks(include_closed)
 
 
 _ERRORS = {404: NotFound, 409: Conflict, 422: InvalidInput}
@@ -187,6 +195,16 @@ class HttpBackend:
 
     def insights(self) -> dict:
         return self._req("GET", "/api/insights")
+
+    def import_tasks(self, items: Any, actor: str, rationale: str = "Imported") -> dict:
+        if isinstance(items, dict) and isinstance(items.get("tasks"), list):
+            items = items["tasks"]
+        if not isinstance(items, list):
+            raise InvalidInput('Import expects a JSON list of tasks, or {"tasks": [...]}.')
+        return self._req("POST", "/api/import", actor, json={"tasks": items, "rationale": rationale})
+
+    def export_tasks(self, include_closed: bool = True) -> dict:
+        return self._req("GET", "/api/export", params={"include_closed": include_closed})
 
 
 def backend_from_env() -> Backend:

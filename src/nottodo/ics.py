@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 
 
 def _esc(text: str) -> str:
@@ -27,7 +27,7 @@ def _dt(value: str) -> str:
 
 
 def build_calendar(tasks: list[dict], name: str = "Not-To-Do") -> str:
-    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
     lines = [
         "BEGIN:VCALENDAR",
         "VERSION:2.0",
@@ -48,9 +48,10 @@ def build_calendar(tasks: list[dict], name: str = "Not-To-Do") -> str:
         )
         if t.get("scheduled_start"):
             start = t["scheduled_start"]
-            end = t.get("scheduled_end") or (
-                datetime.fromisoformat(start) + timedelta(minutes=t.get("estimate_minutes") or 30)
-            ).isoformat()
+            end = (
+                t.get("scheduled_end")
+                or (datetime.fromisoformat(start) + timedelta(minutes=t.get("estimate_minutes") or 30)).isoformat()
+            )
             lines += [
                 "BEGIN:VEVENT",
                 f"UID:nottodo-{t['id']}-slot@nottodo",

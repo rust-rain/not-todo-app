@@ -8,7 +8,7 @@ from math import sqrt
 from statistics import mean, median
 
 RATINGS = ["importance", "urgency", "impact", "effort", "cost_of_inaction"]
-PREDICTORS = RATINGS + ["waiting_count", "estimate_minutes"]
+PREDICTORS = [*RATINGS, "waiting_count", "estimate_minutes"]
 # score factor -> (dimension, sign). hard_deadline has no stable per-task signal; kept as is.
 FACTOR_SIGNAL = {
     "importance": ("importance", 1),
@@ -31,7 +31,7 @@ def pearson(xs: list[float], ys: list[float]) -> float | None:
     sy = sqrt(sum((y - my) ** 2 for y in ys))
     if sx == 0 or sy == 0:
         return None
-    return round(sum((x - mx) * (y - my) for x, y in zip(xs, ys)) / (sx * sy), 2)
+    return round(sum((x - mx) * (y - my) for x, y in zip(xs, ys, strict=True)) / (sx * sy), 2)
 
 
 def _mean(values: list[float]) -> float | None:
@@ -54,8 +54,10 @@ def compute(tasks: list[dict], events: list[dict], weights: dict[str, int]) -> d
         if t.get("completed_at")
     ]
     done_late = [
-        t for t in done
-        if t.get("due_date") and t.get("completed_at")
+        t
+        for t in done
+        if t.get("due_date")
+        and t.get("completed_at")
         and datetime.fromisoformat(t["completed_at"]).date() > date.fromisoformat(t["due_date"])
     ]
     outcomes = {
@@ -87,9 +89,7 @@ def compute(tasks: list[dict], events: list[dict], weights: dict[str, int]) -> d
     suggested = None
     if len(rated) >= MIN_RATED_FOR_WEIGHTS:
         r_by_dim = {p["dimension"]: p["r"] for p in predictors}
-        strengths = {
-            f: max(0.0, (r_by_dim.get(dim) or 0.0) * sign) for f, (dim, sign) in FACTOR_SIGNAL.items()
-        }
+        strengths = {f: max(0.0, (r_by_dim.get(dim) or 0.0) * sign) for f, (dim, sign) in FACTOR_SIGNAL.items()}
         budget = sum(weights[f] for f in FACTOR_SIGNAL)
         total = sum(strengths.values())
         if total > 0:
@@ -105,7 +105,13 @@ def compute(tasks: list[dict], events: list[dict], weights: dict[str, int]) -> d
             if t.get("hindsight_value") is not None:
                 bucket["_hv"].append(t["hindsight_value"])
         rows = [
-            {"name": k, "done": v["done"], "dropped": v["dropped"], "open": v["open"], "mean_hindsight": _mean(v["_hv"])}
+            {
+                "name": k,
+                "done": v["done"],
+                "dropped": v["dropped"],
+                "open": v["open"],
+                "mean_hindsight": _mean(v["_hv"]),
+            }
             for k, v in acc.items()
         ]
         return sorted(rows, key=lambda r: (-(r["mean_hindsight"] or 0), -(r["done"] + r["open"])))
@@ -125,19 +131,30 @@ def compute(tasks: list[dict], events: list[dict], weights: dict[str, int]) -> d
         new = change[1]
         prev = last.get(e["task_id"])
         if prev and prev[0] != new and _is_human(e["actor"]) and not _is_human(prev[1]):
-            overrides.append({"task_id": e["task_id"], "agent": prev[1], "agent_decision": prev[0],
-                              "human_decision": new, "at": e["at"], "why": e["rationale"]})
+            overrides.append(
+                {
+                    "task_id": e["task_id"],
+                    "agent": prev[1],
+                    "agent_decision": prev[0],
+                    "human_decision": new,
+                    "at": e["at"],
+                    "why": e["rationale"],
+                }
+            )
         last[e["task_id"]] = (new, e["actor"])
 
-    regretted = [{"id": t["id"], "key": t["key"], "title": t["title"], "note": t.get("hindsight_note", "")}
-                 for t in dropped if t.get("drop_regretted")]
+    regretted = [
+        {"id": t["id"], "key": t["key"], "title": t["title"], "note": t.get("hindsight_note", "")}
+        for t in dropped
+        if t.get("drop_regretted")
+    ]
 
     findings: list[str] = []
     if closed:
         findings.append(f"You closed {closed} task(s): {len(done)} done, {len(dropped)} consciously dropped.")
     for row in done_vs_dropped:
         if row["done"] is not None and row["dropped"] is not None and abs(row["done"] - row["dropped"]) >= 1:
-            higher = "done" if row["done"] > row["dropped"] else "dropped"
+            higher = "finished" if row["done"] > row["dropped"] else "dropped"
             findings.append(
                 f"Tasks you {higher} had clearly higher {row['dimension'].replace('_', ' ')} "
                 f"({row['done']} done vs {row['dropped']} dropped)."

@@ -30,8 +30,16 @@ def test_rest_crud_flow(client):
     r = client.post(f"/api/tasks/{t['id']}/decision", json={"decision": "do", "rationale": "now"}, headers=H)
     assert r.json()["status"] == "next"
     assert client.post(f"/api/tasks/{t['id']}/comments", json={"text": "hi"}, headers=H).status_code == 201
-    assert [e["action"] for e in client.get(f"/api/tasks/{t['id']}/events").json()] == ["create", "update", "decide", "comment"]
-    assert client.put("/api/focus", json={"task_ids": [t["id"]], "rationale": "go"}, headers=H).json()[0]["focus_rank"] == 1
+    assert [e["action"] for e in client.get(f"/api/tasks/{t['id']}/events").json()] == [
+        "create",
+        "update",
+        "decide",
+        "comment",
+    ]
+    assert (
+        client.put("/api/focus", json={"task_ids": [t["id"]], "rationale": "go"}, headers=H).json()[0]["focus_rank"]
+        == 1
+    )
     assert client.get("/api/next").json()[0]["id"] == t["id"]
     assert client.get("/api/tasks", params={"q": "anna"}).json()[0]["id"] == t["id"]
     assert client.get("/api/meta").status_code == 200
