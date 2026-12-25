@@ -1,0 +1,51 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Lint & test (Python ${{ matrix.python }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: ${{ matrix.python }}
+          enable-cache: true
+      - run: uv sync --locked
+      - run: uv run ruff check
+      - run: uv run ruff format --check
+      - run: uv run pytest -q
+      - name: Smoke test the CLI with the sample data
+        run: |
+          export NOTTODO_DB="$RUNNER_TEMP/smoke.db" NOTTODO_ACTOR=ci
+          uv run nottodo import examples/sample-tasks.json
+          uv run nottodo seed-demo --force
+          uv run nottodo next -n 3
+          uv run nottodo export -o "$RUNNER_TEMP/backup.json"
+
+  docker:
+    name: Docker image builds
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t nottodo .
+      - name: Container answers on /api/health
+        run: |
+          docker run -d --name nottodo -p 8765:8765 nottodo
+          for i in $(seq 1 30); do curl -fs http://127.0.0.1:8765/api/health && exit 0; sleep 1; done
+          docker logs nottodo; exit 1
