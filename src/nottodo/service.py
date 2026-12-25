@@ -120,8 +120,8 @@ class TaskService:
                 raise InvalidInput(f"depends_on refers to T-{dep}, which does not exist.")
 
     @staticmethod
-    def _apply_workflow_rules(fields: dict, before: dict | None, actor: str, rationale: str) -> None:
-        """Keep status and decision consistent. Mutates `fields`."""
+    def _apply_workflow_rules(fields: dict, before: dict | None, given: dict, actor: str, rationale: str) -> None:
+        """Keep status and decision consistent. Mutates `fields`; `given` is what the caller sent."""
         before = before or {}
         status_changed = fields.get("status") != before.get("status")
         decision_changed = fields.get("decision") != before.get("decision")
@@ -132,9 +132,8 @@ class TaskService:
         if newly_dropped:
             fields["status"] = Status.dropped.value
             fields["decision"] = Decision.drop.value
-            old_reason, reason = before.get("decision_rationale", ""), fields["decision_rationale"]
-            if not reason.strip() or reason == old_reason:
-                # the old text justified another decision, so it can't explain the drop
+            if "decision_rationale" not in given or not fields["decision_rationale"].strip():
+                # what is there justified an earlier decision, so it can't explain the drop
                 fields["decision_rationale"] = (rationale or "").strip() or f"Moved to dropped by {actor}"
         elif (
             decision_changed
@@ -165,7 +164,7 @@ class TaskService:
     def create(self, fields: dict, actor: str, rationale: str = "") -> Task:
         actor = _require_actor(actor)
         validated = _validate(fields).model_dump(mode="json")
-        self._apply_workflow_rules(validated, None, actor, rationale)
+        self._apply_workflow_rules(validated, None, fields, actor, rationale)
         validated = _validate(validated).model_dump(mode="json")
         with self.store.transaction():
             if validated.get("external_key") and self.store.find_by_external_key(validated["external_key"]):
@@ -201,7 +200,7 @@ class TaskService:
             before = current.model_dump(mode="json")
             editable_before = {k: before[k] for k in EDITABLE_FIELDS}
             merged = _validate({**editable_before, **patch}).model_dump(mode="json")
-            self._apply_workflow_rules(merged, editable_before, actor, rationale)
+            self._apply_workflow_rules(merged, editable_before, patch, actor, rationale)
             merged = _validate(merged).model_dump(mode="json")
             if merged.get("external_key") != before.get("external_key") and merged.get("external_key"):
                 other = self.store.find_by_external_key(merged["external_key"])
@@ -480,16 +479,16 @@ class TaskService:
         return {"created": created, "updated": updated, "failed": sorted(failed, key=lambda f: f["index"])}
 
     def export_tasks(self, include_closed: bool = True) -> dict:
-        """Every task's id and editable fields (defaults omitted), in the format import_tasks reads.
+        """Every task's id and editable fields, in the format import_tasks reads. Default values are
+        included: an upsert leaves omitted fields alone, so a restore could not reset them.
         Without closed tasks, dependencies on them are left out too."""
-        defaults = TaskFields(title="-").model_dump(mode="json")
         tasks = [t for t in self._tasks() if include_closed or t.status not in CLOSED_STATUSES]
         exported = {t.id for t in tasks}
         out = []
         for t in tasks:
             data = t.model_dump(mode="json", include=EDITABLE_FIELDS)
             data["depends_on"] = [d for d in t.depends_on if d in exported]
-            out.append({"id": t.id, **{k: v for k, v in data.items() if k == "title" or v != defaults.get(k)}})
+            out.append({"id": t.id, **data})
         return {"version": 1, "exported_at": self.clock().isoformat(), "tasks": out}
 
     # learning loop -----------------------------------------------------------------

@@ -162,3 +162,24 @@ def test_calendar_link_in_the_ui_carries_the_token(svc):
     client = TestClient(create_app(svc, token=token))
     assert client.get(with_token).status_code == 200
     assert client.get(without).status_code == 401
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="needs node")
+def test_deep_links_keep_special_characters_in_view_names():
+    app_js = (WEB_DIR / "app.js").read_text(encoding="utf-8")
+    start = app_js.index("function parseHash(")
+    fn = app_js[start : app_js.index("\n}\n", start) + 2]
+    names = ["Effort by area", "R&D + ops", "What next?", "100% done #1", "3D: importance × urgency"]
+    script = f"const VIEWS = {{ explore: 1, board: 1 }}; let location; {fn}\n"
+    script += "const parse = (h) => { location = { hash: h }; const p = parseHash(); "
+    script += "return [p.view, p.id, p.params.get('view')]; };"
+    script += f"const names = {json.dumps(names)};"
+    script += "console.log(JSON.stringify([...names.map((n) => parse('#explore?view=' + encodeURIComponent(n))), "
+    script += "parse('#board/12'), parse('#explore?view=What next?'), parse('#nope')]));"
+    out = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True, encoding="utf-8").stdout
+    assert json.loads(out) == [
+        *(["explore", None, n] for n in names),
+        ["board", 12, None],
+        ["explore", None, "What next?"],
+        [None, None, None],
+    ]

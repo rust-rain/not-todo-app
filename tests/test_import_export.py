@@ -8,6 +8,7 @@ from typer.testing import CliRunner
 from nottodo import cli
 from nottodo.api import create_app
 from nottodo.backend import HttpBackend, LocalBackend
+from nottodo.models import EDITABLE_FIELDS
 from nottodo.service import TaskService
 from nottodo.store import Store
 
@@ -35,7 +36,7 @@ def test_export_roundtrip(svc, tmp_path):
     svc.import_tasks(json.loads(SAMPLE.read_text()), "importer")
     exported = svc.export_tasks()
     assert exported["version"] == 1 and len(exported["tasks"]) == 10
-    assert "hindsight_value" not in exported["tasks"][0]  # defaults omitted
+    assert set(exported["tasks"][0]) == {"id", *EDITABLE_FIELDS}  # complete, or a restore can't reset a field
     other = TaskService(Store(tmp_path / "other.db"), clock=lambda: NOW)
     assert other.import_tasks(exported, "restore")["failed"] == []
     strip = lambda ts: sorted((t["title"], t["status"], t["decision"], t["importance"]) for t in ts)
@@ -125,3 +126,21 @@ def test_import_without_ids_depends_on_existing_tasks(svc):
     result = svc.import_tasks([{"title": "new", "depends_on": [1]}, {"title": "lost", "depends_on": [99]}], "i")
     assert result["created"] == ["T-2"] and [f["index"] for f in result["failed"]] == [1]
     assert _graph(svc) == {"existing": [], "new": ["existing"]}
+
+
+def test_restore_resets_fields_that_changed_since_the_backup(svc):
+    svc.create({"title": "plain", "external_key": "k:1"}, "x")
+    svc.create({"title": "dropped", "external_key": "k:2"}, "x")
+    svc.decide(2, "drop", "Not worth it", "x")
+    backup = json.loads(json.dumps(svc.export_tasks()))
+    changes = {"importance": 5, "due_date": "2027-01-01", "tags": ["later"], "depends_on": [2], "status": "done"}
+    svc.update(1, changes, "x")
+    svc.move(2, "backlog", "x")
+    assert svc.import_tasks(backup, "restore", "Restored")["failed"] == []
+    assert svc.export_tasks()["tasks"] == backup["tasks"]
+
+
+def test_partial_import_leaves_other_fields_alone(svc):
+    svc.create({"title": "x", "external_key": "k:1", "importance": 5}, "x")
+    svc.import_tasks([{"title": "x", "external_key": "k:1", "effort": 1}], "i")
+    assert (svc.get(1)["importance"], svc.get(1)["effort"]) == (5, 1)

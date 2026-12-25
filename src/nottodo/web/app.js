@@ -423,9 +423,10 @@ $("#capture").addEventListener("submit", async (e) => {
 
 // Deep links: #board, #board/12 (task T-12 open), #explore?x=importance&y=effort, #explore?view=<name>
 function parseHash() {
-  const [path, query = ""] = decodeURIComponent(location.hash.slice(1)).split("?");
+  // split before decoding: values may contain an encoded "?", "&" or "+" (URLSearchParams decodes them)
+  const [path, ...query] = location.hash.slice(1).split("?");
   const [view, id] = path.split("/");
-  return { view: VIEWS[view] ? view : null, id: Number(id) || null, params: new URLSearchParams(query) };
+  return { view: VIEWS[view] ? view : null, id: Number(id) || null, params: new URLSearchParams(query.join("?")) };
 }
 function applyHash(initial = false) {
   const h = parseHash();

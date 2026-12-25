@@ -26,6 +26,8 @@ Repository polish: see [docs/repo-polish-spec.md](docs/repo-polish-spec.md).
   new `external_key` at once create one task instead of one of them failing.
 - Dropping a task replaces the rationale of its earlier decision with the reason for dropping it.
 - Export and import keep `depends_on` links, also when tasks get new ids.
+- Exports contain default values too, so restoring a backup resets fields that changed since.
+- Deep links to saved views work when the name contains `&`, `+`, `?` or `%`.
 - Upcoming: "Copy link" gives a calendar link that works on servers with an access token.
 
 ## [0.2.0] — 2026-12-05

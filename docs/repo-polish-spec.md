@@ -43,8 +43,8 @@ the screenshot script both use these. Documented in AGENTS.md ("link the human t
 - `nottodo import FILE [--actor]` — reads a JSON list (or `{"tasks": [...]}`); items with
   `external_key` are upserted, others created. Returns `{created, updated, failed: [...]}`;
   one bad item does not stop the rest. Works against local DB and `NOTTODO_URL`.
-- `nottodo export [-o FILE] [--open-only]` — the id and editable fields of every task (defaults
-  omitted), in the same format, so export → import round-trips (backup, moving between
+- `nottodo export [-o FILE] [--open-only]` — the id and all editable fields of every task
+  (defaults included, so a restore resets them), in the same format, so export → import round-trips (backup, moving between
   servers). Import assigns new ids and translates `depends_on` from the exported ones.
 - The loop lives in `TaskService.import_tasks` / `export_tasks`; CLI and REST
   (`POST /api/import`, `GET /api/export`) are thin adapters.
