@@ -238,7 +238,7 @@ def create_app(
 
     @app.get("/api/export", dependencies=[Auth])
     def export_tasks(include_closed: bool = True) -> dict:
-        """Every task's editable fields, in the format /api/import reads (backup, moving servers)."""
+        """Every task's id and editable fields, in the format /api/import reads (backup, moving servers)."""
         return svc.export_tasks(include_closed)
 
     @app.get("/static/vendor/plotly.min.js", include_in_schema=False)

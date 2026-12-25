@@ -186,8 +186,13 @@ class TaskFields(BaseModel):
     def _check(self) -> TaskFields:
         if self.decision != Decision.undecided and not self.decision_rationale.strip():
             raise ValueError("decision_rationale is required when decision is not 'undecided'")
-        if self.scheduled_start and self.scheduled_end and self.scheduled_end <= self.scheduled_start:
-            raise ValueError("scheduled_end must be after scheduled_start")
+        if self.scheduled_start and self.scheduled_end:
+            if (self.scheduled_start.utcoffset() is None) != (self.scheduled_end.utcoffset() is None):
+                raise ValueError(
+                    "scheduled_start and scheduled_end must both have a timezone offset (like '+01:00') or both none"
+                )
+            if self.scheduled_end <= self.scheduled_start:
+                raise ValueError("scheduled_end must be after scheduled_start")
         if self.scheduled_end and not self.scheduled_start:
             raise ValueError("scheduled_end requires scheduled_start")
         return self

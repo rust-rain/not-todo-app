@@ -23,7 +23,11 @@ def _fold(line: str) -> list[str]:
 
 
 def _dt(value: str) -> str:
-    return datetime.fromisoformat(value).strftime("%Y%m%dT%H%M%S")
+    """With an offset: the exact instant, in UTC. Without one: a floating local time."""
+    dt = datetime.fromisoformat(value)
+    if dt.utcoffset() is None:
+        return dt.strftime("%Y%m%dT%H%M%S")
+    return dt.astimezone(UTC).strftime("%Y%m%dT%H%M%SZ")
 
 
 def build_calendar(tasks: list[dict], name: str = "Not-To-Do") -> str:

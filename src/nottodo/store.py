@@ -38,6 +38,10 @@ def default_db_path() -> Path:
 
 
 class Store:
+    """One connection shared by all threads. Every statement runs under `_lock`, which a transaction
+    holds until it commits, so no thread sees another one's uncommitted changes. Other processes have
+    their own connection; WAL mode and BEGIN IMMEDIATE keep them apart."""
+
     def __init__(self, path: str | Path | None = None):
         self.path = str(path) if path is not None else str(default_db_path())
         if self.path != ":memory:":
@@ -51,15 +55,25 @@ class Store:
 
     @contextmanager
     def transaction(self):
+        """All or nothing. Can be nested: a failing inner transaction undoes only its own changes."""
         with self._lock:
-            self._conn.execute("BEGIN IMMEDIATE")
+            nested = self._conn.in_transaction
+            self._conn.execute("SAVEPOINT nested" if nested else "BEGIN IMMEDIATE")
             try:
                 yield self
+                self._conn.execute("RELEASE nested" if nested else "COMMIT")
             except BaseException:
-                self._conn.execute("ROLLBACK")
+                # A failed COMMIT must not stay open: later writes would nest in it and never be saved.
+                # On some errors (e.g. disk full) SQLite has already rolled back by itself.
+                if self._conn.in_transaction:
+                    self._conn.execute("ROLLBACK TO nested" if nested else "ROLLBACK")
+                    if nested:
+                        self._conn.execute("RELEASE nested")
                 raise
-            else:
-                self._conn.execute("COMMIT")
+
+    def _read(self, sql: str, params: tuple = ()) -> list[sqlite3.Row]:
+        with self._lock:
+            return self._conn.execute(sql, params).fetchall()
 
     # tasks -----------------------------------------------------------------
     def insert_task(self, data: dict) -> int:
@@ -79,15 +93,15 @@ class Store:
         )
 
     def get_task(self, task_id: int) -> dict | None:
-        row = self._conn.execute("SELECT data FROM tasks WHERE id=?", (task_id,)).fetchone()
-        return json.loads(row["data"]) if row else None
+        rows = self._read("SELECT data FROM tasks WHERE id=?", (task_id,))
+        return json.loads(rows[0]["data"]) if rows else None
 
     def find_by_external_key(self, key: str) -> dict | None:
-        row = self._conn.execute("SELECT data FROM tasks WHERE external_key=?", (key,)).fetchone()
-        return json.loads(row["data"]) if row else None
+        rows = self._read("SELECT data FROM tasks WHERE external_key=?", (key,))
+        return json.loads(rows[0]["data"]) if rows else None
 
     def all_tasks(self) -> list[dict]:
-        return [json.loads(r["data"]) for r in self._conn.execute("SELECT data FROM tasks ORDER BY id")]
+        return [json.loads(r["data"]) for r in self._read("SELECT data FROM tasks ORDER BY id")]
 
     # saved views -----------------------------------------------------------
     def save_view(self, data: dict) -> None:
@@ -100,7 +114,7 @@ class Store:
         return self._conn.execute("DELETE FROM views WHERE name=?", (name,)).rowcount > 0
 
     def views(self) -> list[dict]:
-        return [json.loads(r["data"]) for r in self._conn.execute("SELECT data FROM views ORDER BY name")]
+        return [json.loads(r["data"]) for r in self._read("SELECT data FROM views ORDER BY name")]
 
     # events ----------------------------------------------------------------
     def add_event(self, task_id: int, at: str, actor: str, action: str, changes: dict, rationale: str) -> None:
@@ -111,7 +125,7 @@ class Store:
 
     def events(self, task_id: int | None = None, limit: int = 500) -> list[dict]:
         if task_id is None:
-            rows = self._conn.execute("SELECT * FROM events ORDER BY id DESC LIMIT ?", (limit,))
+            rows = self._read("SELECT * FROM events ORDER BY id DESC LIMIT ?", (limit,))
         else:
-            rows = self._conn.execute("SELECT * FROM events WHERE task_id=? ORDER BY id", (task_id,))
+            rows = self._read("SELECT * FROM events WHERE task_id=? ORDER BY id", (task_id,))
         return [{**dict(r), "changes": json.loads(r["changes"])} for r in rows]

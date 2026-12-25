@@ -57,3 +57,71 @@ def test_import_export_over_http_and_cli(svc, tmp_path, monkeypatch):
     assert json.loads(r.output)["tasks"] == 11 and out.exists()
     r = runner.invoke(cli.app, ["import", "-", "-a", "codex"], input='[{"title": "x", "importance": 9}]')
     assert r.exit_code == 1 and json.loads(r.output)["failed"][0]["index"] == 0
+
+
+def _graph(svc):
+    """{title: titles it depends on}, independent of ids."""
+    tasks = {t["id"]: t for t in svc.list(include_closed=True)}
+    return {t["title"]: sorted(tasks[d]["title"] for d in t["depends_on"]) for t in tasks.values()}
+
+
+def _diamond(svc):
+    for title in ("a", "b", "c"):
+        svc.create({"title": title, "external_key": f"k:{title}"} if title == "c" else {"title": title}, "x")
+    svc.update(1, {"depends_on": [2, 3]}, "x")  # points forward: 2 and 3 come later in the export
+    svc.update(3, {"depends_on": [2]}, "x")
+
+
+def test_export_import_keeps_dependencies(svc, tmp_path):
+    _diamond(svc)
+    exported = json.loads(json.dumps(svc.export_tasks()))
+    other = TaskService(Store(tmp_path / "other.db"), clock=lambda: NOW)
+    other.create({"title": "already here"}, "x")  # shifts every id
+    result = other.import_tasks(exported, "restore")
+    assert result == {"created": ["T-2", "T-3", "T-4"], "updated": [], "failed": []}
+    assert _graph(other) == {**_graph(svc), "already here": []}
+    assert _graph(svc) == {"a": ["b", "c"], "b": [], "c": ["b"]}
+
+
+def test_reimport_with_external_keys_changes_nothing(svc):
+    svc.create({"title": "a", "external_key": "k:a"}, "x")
+    svc.create({"title": "b", "external_key": "k:b"}, "x")
+    svc.update(1, {"depends_on": [2]}, "x")
+    before = len(svc.recent_activity())
+    assert svc.import_tasks(svc.export_tasks(), "restore")["updated"] == ["T-1", "T-2"]
+    assert len(svc.recent_activity()) == before
+
+
+def test_open_only_export_leaves_out_dependencies_on_closed_tasks(svc, tmp_path):
+    _diamond(svc)
+    svc.move(2, "done", "x")
+    other = TaskService(Store(tmp_path / "other.db"), clock=lambda: NOW)
+    assert other.import_tasks(svc.export_tasks(include_closed=False), "restore")["failed"] == []
+    assert _graph(other) == {"a": ["c"], "c": []}
+
+
+def test_import_reports_dependencies_it_cannot_restore(svc):
+    svc.create({"title": "unrelated"}, "x")  # T-1 here is not task 1 of the file
+    result = svc.import_tasks(
+        [
+            {"id": 1, "title": "bad", "area": "mars"},
+            {"id": 2, "title": "good"},
+            {"id": 3, "title": "needs both", "depends_on": [1, 2]},
+            {"id": 3, "title": "same id again"},
+            {"id": "x", "title": "id is not a number"},
+            {"id": 6, "title": "bad deps", "depends_on": "2"},
+        ],
+        "i",
+    )
+    assert result["created"] == ["T-2", "T-3"]
+    assert _graph(svc) == {"unrelated": [], "good": [], "needs both": ["good"]}
+    failed = {f["index"]: f["error"] for f in result["failed"]}
+    assert sorted(failed) == [0, 2, 3, 4, 5]
+    assert "T-3" in failed[2] and "1" in failed[2]
+
+
+def test_import_without_ids_depends_on_existing_tasks(svc):
+    svc.create({"title": "existing"}, "x")
+    result = svc.import_tasks([{"title": "new", "depends_on": [1]}, {"title": "lost", "depends_on": [99]}], "i")
+    assert result["created"] == ["T-2"] and [f["index"] for f in result["failed"]] == [1]
+    assert _graph(svc) == {"existing": [], "new": ["existing"]}

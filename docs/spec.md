@@ -30,7 +30,9 @@ Implements [user-requirements.md](user-requirements.md). Requirement IDs (R#) ar
 * **Storage**: SQLite (`NOTTODO_DB`, default `./data/nottodo.db`). Tasks are stored as
   validated JSON documents (schema evolves freely as dimensions are added) plus an
   append-only `events` table. Personal scale (≤ tens of thousands of tasks) makes in-process
-  filtering fine.
+  filtering fine. The server's threads share one connection behind a lock, so reads never see
+  uncommitted changes; other processes are isolated by WAL mode. Read-then-write operations such as
+  `upsert` run in one `BEGIN IMMEDIATE` transaction.
 * The Streamlit prototype is replaced; its Eisenhower plot lives on as the Matrix view (R16).
 
 ## 2. Data model (R7–R9)
@@ -104,7 +106,8 @@ dependencies done, decision ≠ drop/delegate) ordered by `focus_rank` first (ag
 explicit selection), then by score. `set_focus(ids, rationale)` replaces the whole focus
 list atomically and moves those tasks to `next`.
 
-**Drop** (`decide … drop`) sets status `dropped`; the Not-to-do view lists them with rationale (R13).
+**Drop** (`decide … drop`, or moving a card to Dropped) sets status `dropped` and replaces the rationale of
+any earlier decision; the Not-to-do view lists them with rationale (R13).
 
 ## 4. Interfaces
 
@@ -115,6 +118,7 @@ list atomically and moves those tasks to `next`.
 `move ID STATUS` · `comment ID TEXT` · `history ID` · `next [--limit]` ·
 `focus ID… --rationale` · `meta` · `serve` · `mcp` · `seed-demo` · `ics` ·
 `import FILE` (JSON list; `external_key` items upserted) · `export [-o FILE] [--open-only]`.
+Exported tasks carry their `id`; import assigns new ids and translates `depends_on` accordingly.
 Global: `--actor` (or `NOTTODO_ACTOR`), `NOTTODO_URL`, `NOTTODO_TOKEN`, `NOTTODO_DB`.
 
 ### MCP tools
@@ -136,8 +140,12 @@ routes require `Authorization: Bearer <token>`; the ICS feed accepts `?token=` (
 ### Calendar sync (R20, R21)
 `/calendar.ics` (and `nottodo ics`) emits an iCalendar feed: all-day events on due dates,
 timed events for scheduled slots. Subscribe to it from Google Calendar → one-way sync with
-no OAuth. Agents with Gmail / Calendar connectors read those sources and call `upsert` with
-stable `external_key`s, so reruns update instead of duplicating (R5, R21).
+no OAuth. Slots with a timezone offset are emitted in UTC, slots without one as floating local time;
+start and end must agree on having one. With `NOTTODO_API_TOKEN` set, the subscription link carries
+the token (`?token=`); the Upcoming tab copies it.
+
+Agents with Gmail / Calendar connectors read those sources and call `upsert` with stable
+`external_key`s, so reruns update instead of duplicating (R5, R21).
 
 ### Agent onboarding (R3, R6)
 `AGENTS.md` (read automatically by Codex; `CLAUDE.md` points to it) explains the

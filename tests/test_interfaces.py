@@ -1,12 +1,14 @@
 import asyncio
 import json
+import shutil
+import subprocess
 
 import pytest
 from fastapi.testclient import TestClient
 from typer.testing import CliRunner
 
 from nottodo import cli
-from nottodo.api import create_app
+from nottodo.api import WEB_DIR, create_app
 from nottodo.backend import HttpBackend, LocalBackend
 from nottodo.ics import build_calendar
 from nottodo.mcp_server import build
@@ -127,3 +129,36 @@ def test_mcp_tools_registered(svc):
     assert svc.list()[0]["created_by"] == "claude"
     bad = asyncio.run(server.call_tool("create_task", {"fields": {"title": "x", "nope": 1}, "actor": "claude"}))
     assert "error" in json.dumps(bad, default=str)
+
+
+def test_ics_keeps_the_instant_of_timezone_aware_slots(svc):
+    svc.create({"title": "UTC", "scheduled_start": "2026-12-08T09:00:00Z", "estimate_minutes": 90}, "a")
+    slot = {"scheduled_start": "2026-07-08T00:30:00+02:00", "scheduled_end": "2026-07-08T01:00:00+02:00"}
+    svc.create({"title": "Berlin summer", **slot}, "a")
+    svc.create({"title": "Local", "scheduled_start": "2026-12-09T09:00:00", "estimate_minutes": 30}, "a")
+    lines = build_calendar(svc.list()).split("\r\n")
+    assert "DTSTART:20261208T090000Z" in lines and "DTEND:20261208T103000Z" in lines
+    assert "DTSTART:20260707T223000Z" in lines and "DTEND:20260707T230000Z" in lines
+    # no timezone given: stays a floating local time
+    assert "DTSTART:20261209T090000" in lines and "DTEND:20261209T093000" in lines
+
+
+def test_mixed_timezones_are_a_422_not_a_500(client):
+    fields = {"title": "x", "scheduled_start": "2026-12-08T09:00:00", "scheduled_end": "2026-12-08T10:00:00Z"}
+    r = client.post("/api/tasks", json={"fields": fields}, headers=H)
+    assert r.status_code == 422 and "timezone" in r.json()["details"][0]["problem"]
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="needs node")
+def test_calendar_link_in_the_ui_carries_the_token(svc):
+    token = "a+b/c=d&e f%"
+    app_js = (WEB_DIR / "app.js").read_text(encoding="utf-8")
+    fn = next(line for line in app_js.splitlines() if line.startswith("const calendarFeedUrl"))
+    script = f"{fn} console.log(JSON.stringify([calendarFeedUrl('http://testserver', {json.dumps(token)}), "
+    script += "calendarFeedUrl('http://testserver', null)]))"
+    out = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True).stdout
+    with_token, without = json.loads(out)
+    assert without == "http://testserver/calendar.ics"
+    client = TestClient(create_app(svc, token=token))
+    assert client.get(with_token).status_code == 200
+    assert client.get(without).status_code == 401

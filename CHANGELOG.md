@@ -20,6 +20,13 @@ Repository polish: see [docs/repo-polish-spec.md](docs/repo-polish-spec.md).
 - Explore: the jitter that separates overlapping points could shift a point by up to 0.6 instead of
   0.2 (a 4 could look like 3.4), because of a signed-integer overflow in the hash.
 - Insights wording ("Tasks you finished had…").
+- Calendar feed: scheduled slots with a timezone offset keep their exact time (sent as UTC).
+- A slot whose start has a timezone and whose end has none (or the reverse) is a validation error, not a 500.
+- Parallel requests never see another request's uncommitted changes, and two agents importing the same
+  new `external_key` at once create one task instead of one of them failing.
+- Dropping a task replaces the rationale of its earlier decision with the reason for dropping it.
+- Export and import keep `depends_on` links, also when tasks get new ids.
+- Upcoming: "Copy link" gives a calendar link that works on servers with an access token.
 
 ## [0.2.0] — 2026-12-05
 

@@ -70,7 +70,8 @@ default actor name for the CLI.
 
 1. **Capture** — `create_task` / `upsert_task` with at least `title` (verb-first) and `source`.
 2. **Enrich** every dimension you can justify:
-   - time: `due_date`, `hard_deadline`, `scheduled_start/end`, `estimate_minutes`
+   - time: `due_date`, `hard_deadline`, `scheduled_start/end` (with offset, e.g. `2026-12-08T09:00:00+01:00`;
+     start and end must match in having one), `estimate_minutes`
    - judgement (1–5): `importance`, `urgency`, `impact`, `effort`, `cost_of_inaction`
      (+ `cost_of_inaction_note`), `energy`, `context`
    - people: `assignee` (`me` or a name), `requested_by`, `waiting_on_me`, `waiting_for`, `stakeholders`
@@ -144,3 +145,5 @@ nottodo export -o backup.json            # every task, in the format import read
 
 Bulk imports: write the tasks to a JSON file (see `examples/sample-tasks.json`) and run
 `nottodo import`; it reports `created`, `updated` and `failed` (with the reason) per item.
+Imported tasks get new ids. To link tasks within one file, give them an `id` (any number, exports
+have one) and use it in `depends_on`. If no item has an `id`, `depends_on` means existing tasks.

@@ -183,6 +183,15 @@ function renderMatrix() {
     </div>`;
 }
 
+// Calendar apps can't send our Authorization header, so the link itself has to carry the token.
+const calendarFeedUrl = (origin, token) => origin + "/calendar.ics" + (token ? "?token=" + encodeURIComponent(token) : "");
+
+async function copyCalendarLink() {
+  const url = calendarFeedUrl(location.origin, localStorage.getItem("nottodo_token"));
+  try { await navigator.clipboard.writeText(url); toast("Calendar link copied"); }
+  catch { prompt("Copy this calendar link:", url); } // the clipboard needs https or localhost
+}
+
 function renderUpcoming() {
   const open = openTasks();
   const groups = [
@@ -198,12 +207,13 @@ function renderUpcoming() {
     if (!list.length) return "";
     return `<section class="${cls}"><h3>${label}<span class="key">${list.length}</span></h3><div class="list">${list.map((t) => card(t, { showStatus: true })).join("")}</div></section>`;
   }).join("");
-  const scheduled = open.filter((t) => t.scheduled_start).sort((a, b) => a.scheduled_start.localeCompare(b.scheduled_start));
+  const scheduled = open.filter((t) => t.scheduled_start).sort((a, b) => new Date(a.scheduled_start) - new Date(b.scheduled_start));
   const sched = scheduled.length ? `<section><h3>Scheduled slots<span class="key">${scheduled.length}</span></h3><div class="list">${scheduled.map((t) => card(t)).join("")}</div></section>` : "";
   const noDate = open.filter((t) => !t.due_date && !t.scheduled_start).length;
-  const feed = location.origin + "/calendar.ics";
+  const hasToken = !!localStorage.getItem("nottodo_token");
+  const feed = location.origin + "/calendar.ics" + (hasToken ? "?token=…" : "");
   return `<h2>Upcoming</h2>
-    <p class="ics-hint">Calendar sync: subscribe to <code>${esc(feed)}</code> in Google Calendar (“From URL”) to see due dates and scheduled slots. ${noDate} open task(s) have no date.</p>
+    <p class="ics-hint">Calendar sync: subscribe to <code>${esc(feed)}</code> in Google Calendar (“From URL”) to see due dates and scheduled slots. <button class="btn" id="copy-feed">Copy link</button>${hasToken ? " The copied link contains your access token: anyone who has it can use this server, so keep it private." : ""} ${noDate} open task(s) have no date.</p>
     <div class="agenda">${sched}${sections || '<div class="empty">No dated tasks.</div>'}</div>`;
 }
 
@@ -214,7 +224,7 @@ function renderDropped() {
 }
 
 const VIEWS = { next: renderNext, board: renderBoard, matrix: renderMatrix, upcoming: renderUpcoming, dropped: renderDropped, explore: renderExplore, insights: renderInsights };
-const AFTER_RENDER = { board: wireBoard, explore: afterRenderExplore, insights: afterRenderInsights };
+const AFTER_RENDER = { board: wireBoard, upcoming: () => { $("#copy-feed").onclick = copyCalendarLink; }, explore: afterRenderExplore, insights: afterRenderInsights };
 
 function render() {
   document.querySelectorAll(".tabs button").forEach((b) => b.classList.toggle("active", b.dataset.view === state.view));

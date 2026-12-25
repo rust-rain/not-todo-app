@@ -125,13 +125,17 @@ class TaskService:
         before = before or {}
         status_changed = fields.get("status") != before.get("status")
         decision_changed = fields.get("decision") != before.get("decision")
+        newly_dropped = (decision_changed and fields["decision"] == Decision.drop.value) or (
+            status_changed and fields["status"] == Status.dropped.value and fields["decision"] != Decision.drop.value
+        )
 
-        if decision_changed and fields["decision"] == Decision.drop.value:
+        if newly_dropped:
             fields["status"] = Status.dropped.value
-        elif status_changed and fields["status"] == Status.dropped.value and fields["decision"] != Decision.drop.value:
             fields["decision"] = Decision.drop.value
-            if not fields.get("decision_rationale"):
-                fields["decision_rationale"] = rationale or f"Moved to dropped by {actor}"
+            old_reason, reason = before.get("decision_rationale", ""), fields["decision_rationale"]
+            if not reason.strip() or reason == old_reason:
+                # the old text justified another decision, so it can't explain the drop
+                fields["decision_rationale"] = (rationale or "").strip() or f"Moved to dropped by {actor}"
         elif (
             decision_changed
             and before.get("status") == Status.dropped.value
@@ -222,13 +226,14 @@ class TaskService:
         key = (fields or {}).get("external_key")
         if not key or not str(key).strip():
             raise InvalidInput("upsert requires external_key, e.g. 'gmail:<message-id>'.")
-        existing = self.store.find_by_external_key(str(key).strip())
-        if existing is None:
-            return self.create(fields, actor, rationale), True
-        patch = {k: v for k, v in fields.items() if k != "external_key"}
-        if not patch:
-            return Task.model_validate(existing), False
-        return self.update(existing["id"], patch, actor, rationale, action="upsert"), False
+        with self.store.transaction():  # lookup and write together, or two agents could both create it
+            existing = self.store.find_by_external_key(str(key).strip())
+            if existing is None:
+                return self.create(fields, actor, rationale), True
+            patch = {k: v for k, v in fields.items() if k != "external_key"}
+            if not patch:
+                return Task.model_validate(existing), False
+            return self.update(existing["id"], patch, actor, rationale, action="upsert"), False
 
     def decide(self, task_id: int, decision: str, rationale: str, actor: str) -> Task:
         try:
@@ -237,17 +242,18 @@ class TaskService:
             raise InvalidInput(f"decision must be one of: {', '.join(x.value for x in Decision)}") from None
         if d != Decision.undecided and not (rationale or "").strip():
             raise InvalidInput("A rationale is required for a decision. Say *why* in one or two sentences.")
-        current = self._load(task_id)
         patch: dict[str, Any] = {"decision": d.value, "decision_rationale": rationale}
-        if d == Decision.do and current.status in (Status.inbox, Status.backlog):
-            patch["status"] = Status.next.value
-        elif d == Decision.schedule and current.status == Status.inbox:
-            patch["status"] = Status.backlog.value
-        elif d == Decision.delegate and current.status in (Status.inbox, Status.backlog, Status.next):
-            patch["status"] = Status.waiting.value
-        if current.status == Status.dropped and d != Decision.drop:
-            patch["status"] = Status.backlog.value
-        return self.update(task_id, patch, actor, rationale, action="decide")
+        with self.store.transaction():  # the new status depends on the current one
+            current = self._load(task_id)
+            if d == Decision.do and current.status in (Status.inbox, Status.backlog):
+                patch["status"] = Status.next.value
+            elif d == Decision.schedule and current.status == Status.inbox:
+                patch["status"] = Status.backlog.value
+            elif d == Decision.delegate and current.status in (Status.inbox, Status.backlog, Status.next):
+                patch["status"] = Status.waiting.value
+            if current.status == Status.dropped and d != Decision.drop:
+                patch["status"] = Status.backlog.value
+            return self.update(task_id, patch, actor, rationale, action="decide")
 
     def move(self, task_id: int, status: str, actor: str, rationale: str = "") -> Task:
         return self.update(task_id, {"status": status}, actor, rationale, action="move")
@@ -260,7 +266,7 @@ class TaskService:
         now = self.clock()
         with self.store.transaction():
             self.store.add_event(task_id, now.isoformat(), actor, "comment", {}, text.strip())
-        return self.store.events(task_id)[-1]
+            return self.store.events(task_id)[-1]
 
     def set_focus(self, task_ids: list[int], rationale: str, actor: str) -> list[dict]:
         """Replace the agent-selected focus list with `task_ids`, in order."""
@@ -415,42 +421,75 @@ class TaskService:
     # import / export ---------------------------------------------------------------
     def import_tasks(self, items: Any, actor: str, rationale: str = "Imported") -> dict:
         """Create tasks from a list of field objects; items with external_key are upserted.
-        One bad item doesn't stop the rest: failures are reported with their index."""
+        One bad item doesn't stop the rest: failures are reported with their index.
+
+        Tasks get new ids here. If items carry an `id` (exports do), every `depends_on` in the file
+        refers to those ids and is translated; otherwise it refers to tasks that already exist."""
         actor = _require_actor(actor)
         if isinstance(items, dict) and isinstance(items.get("tasks"), list):
             items = items["tasks"]
         if not isinstance(items, list):
             raise InvalidInput('Import expects a JSON list of tasks, or {"tasks": [...]}.')
         created, updated, failed = [], [], []
-        for i, fields in enumerate(items):
-            try:
-                if not isinstance(fields, dict):
-                    raise InvalidInput("Each task must be an object.")
-                if fields.get("external_key"):
-                    task, was_created = self.upsert(fields, actor, rationale)
-                else:
-                    task, was_created = self.create(fields, actor, rationale), True
-                (created if was_created else updated).append(task.key)
-            except NotToDoError as e:
-                failed.append(
-                    {
-                        "index": i,
-                        "title": (fields or {}).get("title") if isinstance(fields, dict) else None,
-                        "error": e.message,
-                        "details": e.details,
-                    }
-                )
-        return {"created": created, "updated": updated, "failed": failed}
+
+        def fail(index: int, error: NotToDoError) -> None:
+            item = items[index]
+            title = item.get("title") if isinstance(item, dict) else None
+            failed.append({"index": index, "title": title, "error": error.message, "details": error.details})
+
+        has_ids = any(isinstance(f, dict) and "id" in f for f in items)
+        new_ids: dict[int, int] = {}  # id in the file -> id here
+        dependencies: list[tuple[int, Task, list[int]]] = []  # restored once every task exists
+        with self.store.transaction():
+            for i, item in enumerate(items):
+                try:
+                    if not isinstance(item, dict):
+                        raise InvalidInput("Each task must be an object.")
+                    fields = dict(item)
+                    source_id = fields.pop("id", None)
+                    if "id" in item and type(source_id) is not int:
+                        raise InvalidInput("id must be a number: the task's id in the system it was exported from.")
+                    if source_id in new_ids:
+                        raise InvalidInput(f"id {source_id} is used by more than one task in this import.")
+                    depends_on = None
+                    if has_ids and "depends_on" in fields:
+                        depends_on = _validate({"title": "-", "depends_on": fields.pop("depends_on")}).depends_on
+                    if fields.get("external_key"):
+                        task, was_created = self.upsert(fields, actor, rationale)
+                    else:
+                        task, was_created = self.create(fields, actor, rationale), True
+                    (created if was_created else updated).append(task.key)
+                    if source_id is not None:
+                        new_ids[source_id] = task.id
+                    if depends_on is not None:
+                        dependencies.append((i, task, depends_on))
+                except NotToDoError as e:
+                    fail(i, e)
+            for i, task, depends_on in dependencies:
+                try:
+                    known = [new_ids[d] for d in depends_on if d in new_ids]
+                    self.update(task.id, {"depends_on": known}, actor, rationale)
+                    missing = [str(d) for d in depends_on if d not in new_ids]
+                    if missing:
+                        raise InvalidInput(
+                            f"Imported as {task.key}, but without its dependency on task(s) {', '.join(missing)} "
+                            "of the file, which were not imported."
+                        )
+                except NotToDoError as e:
+                    fail(i, e)
+        return {"created": created, "updated": updated, "failed": sorted(failed, key=lambda f: f["index"])}
 
     def export_tasks(self, include_closed: bool = True) -> dict:
-        """Every task's editable fields (defaults omitted), in the format import_tasks reads."""
+        """Every task's id and editable fields (defaults omitted), in the format import_tasks reads.
+        Without closed tasks, dependencies on them are left out too."""
         defaults = TaskFields(title="-").model_dump(mode="json")
+        tasks = [t for t in self._tasks() if include_closed or t.status not in CLOSED_STATUSES]
+        exported = {t.id for t in tasks}
         out = []
-        for t in self._tasks():
-            if not include_closed and t.status in CLOSED_STATUSES:
-                continue
+        for t in tasks:
             data = t.model_dump(mode="json", include=EDITABLE_FIELDS)
-            out.append({k: v for k, v in data.items() if k == "title" or v != defaults.get(k)})
+            data["depends_on"] = [d for d in t.depends_on if d in exported]
+            out.append({"id": t.id, **{k: v for k, v in data.items() if k == "title" or v != defaults.get(k)}})
         return {"version": 1, "exported_at": self.clock().isoformat(), "tasks": out}
 
     # learning loop -----------------------------------------------------------------

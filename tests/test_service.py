@@ -182,3 +182,33 @@ def test_demo_seed(svc):
     assert seed(svc)["seeded"] > 10
     assert seed(svc)["seeded"] == 0  # does not double-seed
     assert svc.next_up()[0]["focus_rank"] == 1
+
+
+def test_dropping_replaces_the_old_decision_rationale(svc):
+    def essential():
+        return svc.decide(svc.create({"title": "x"}, A).id, "do", "Essential for the launch", A).id
+
+    t = svc.move(essential(), "dropped", "human:web", "Launch was cancelled")
+    assert (t.decision.value, t.decision_rationale) == ("drop", "Launch was cancelled")
+    # the same through a plain update of the decision
+    t = svc.update(essential(), {"decision": "drop"}, A, "Launch was cancelled")
+    assert (t.status.value, t.decision_rationale) == ("dropped", "Launch was cancelled")
+    # an explicit decision_rationale wins over the event rationale
+    t = svc.update(essential(), {"status": "dropped", "decision_rationale": "Cancelled"}, A, "Triage run")
+    assert t.decision_rationale == "Cancelled"
+    # no reason given: still never keep the "do" justification
+    t = svc.move(essential(), "dropped", "human:web")
+    assert t.decision_rationale == "Moved to dropped by human:web"
+
+
+def test_mixed_timezone_awareness_is_a_validation_error(svc):
+    naive, aware = "2026-12-08T09:00:00", "2026-12-08T10:00:00Z"
+    for start, end in [(naive, aware), ("2026-12-08T09:00:00+01:00", "2026-12-08T10:00:00")]:
+        with pytest.raises(InvalidInput) as e:
+            svc.create({"title": "x", "scheduled_start": start, "scheduled_end": end}, A)
+        assert "timezone" in e.value.details[0]["problem"]
+    t = svc.create({"title": "x", "scheduled_start": naive}, A)
+    with pytest.raises(InvalidInput):
+        svc.update(t.id, {"scheduled_end": aware}, A)
+    # different offsets are fine: they are compared as instants
+    svc.update(t.id, {"scheduled_start": "2026-12-08T10:30:00+01:00", "scheduled_end": aware}, A)
