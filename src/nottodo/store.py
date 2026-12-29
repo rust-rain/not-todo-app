@@ -103,6 +103,20 @@ class Store:
                         self._conn.execute("RELEASE nested")
                 raise
 
+    @contextmanager
+    def read_snapshot(self):
+        """Consistent multi-statement read snapshot across threads and WAL processes."""
+        with self._lock:
+            if self._conn.in_transaction:
+                yield self
+                return
+            self._conn.execute("BEGIN")
+            try:
+                yield self
+            finally:
+                if self._conn.in_transaction:
+                    self._conn.execute("ROLLBACK")
+
     def _read(self, sql: str, params: tuple = ()) -> list[sqlite3.Row]:
         with self._lock:
             return self._conn.execute(sql, params).fetchall()

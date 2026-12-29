@@ -672,17 +672,20 @@ class TaskService:
         """Every task's id and editable fields, in the format import_tasks reads. Default values are
         included: an upsert leaves omitted fields alone, so a restore could not reset them.
         Without closed tasks, dependencies on them are left out too."""
-        tasks = [t for t in self._tasks() if include_closed or t.status not in CLOSED_STATUSES]
+        with self.store.read_snapshot():
+            tasks = [t for t in self._tasks() if include_closed or t.status not in CLOSED_STATUSES]
+            option_lists = {
+                dim: [
+                    {"key": o["key"], "label": o["label"], "position": o["position"]} for o in self.store.options(dim)
+                ]
+                for dim in sorted(CONFIGURABLE_DIMENSIONS)
+            }
         exported = {t.id for t in tasks}
         out = []
         for t in tasks:
             data = t.model_dump(mode="json", include=EDITABLE_FIELDS)
             data["depends_on"] = [d for d in t.depends_on if d in exported]
             out.append({"id": t.id, **data})
-        option_lists = {
-            dim: [{"key": o["key"], "label": o["label"], "position": o["position"]} for o in self.store.options(dim)]
-            for dim in sorted(CONFIGURABLE_DIMENSIONS)
-        }
         return {"version": 1, "exported_at": self.clock().isoformat(), "option_lists": option_lists, "tasks": out}
 
     # learning loop -----------------------------------------------------------------
