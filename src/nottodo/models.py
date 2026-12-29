@@ -78,6 +78,21 @@ class SourceKind(str, Enum):
 Rating = Annotated[int, Field(ge=1, le=5)]
 
 _TAG_RE = re.compile(r"[^a-z0-9]+")
+OPTION_KEY_RE = re.compile(r"^[a-z0-9]+(?:_[a-z0-9]+)*$")
+
+# Neutral default option lists seeded once into SQLite `option_lists`.
+# Keeping the mapping generic by dimension lets future editable lists (e.g. areas) reuse it.
+DEFAULT_OPTION_LISTS: dict[str, list[tuple[str, str]]] = {
+    "doable_in": [
+        ("quiet_focus", "Quiet focus"),
+        ("driving", "Driving"),
+        ("with_child", "With child"),
+        ("on_the_go", "On the go"),
+        ("waiting_room", "Waiting room"),
+        ("at_home", "At home"),
+    ],
+}
+CONFIGURABLE_DIMENSIONS = frozenset(DEFAULT_OPTION_LISTS)
 
 
 class Link(BaseModel):
@@ -123,6 +138,10 @@ class TaskFields(BaseModel):
     cost_of_inaction: Rating = Field(3, description="How bad is it if this is never done?")
     energy: Energy = Energy.medium
     context: Context | None = None
+    doable_in: list[str] = Field(
+        default_factory=list,
+        description="Settings where this task can be done well (configurable list, e.g. quiet_focus, driving)",
+    )
 
     # people
     assignee: str = Field("me", min_length=1, max_length=100, description="'me' or the person it is delegated to")
@@ -172,6 +191,18 @@ class TaskFields(BaseModel):
             s = s.strip()
             if s and s not in out:
                 out.append(s)
+        return out
+
+    @field_validator("doable_in")
+    @classmethod
+    def _clean_doable_in(cls, v: list[str]) -> list[str]:
+        out: list[str] = []
+        for s in v:
+            norm = s.strip()
+            if not norm:
+                raise ValueError("doable_in values cannot be empty")
+            if norm not in out:
+                out.append(norm)
         return out
 
     @field_validator("project", "requested_by", "external_key")
@@ -239,10 +270,12 @@ CATEGORICAL_DIMENSIONS: dict[str, str] = {
     "assignee": "Assignee",
     "requested_by": "Requested by",
     "context": "Context",
+    "doable_in": "Where to do it",
     "energy": "Energy",
     "source_kind": "Source",
     "hard_deadline": "Hard deadline",
 }
+MULTI_VALUE_DIMENSIONS = {"doable_in"}
 RATING_DIMENSIONS = {
     "importance",
     "urgency",

@@ -86,6 +86,12 @@ dimensions, tags and parameters per task — without burdening me.
   ideas for how to use it, and whatever else a well-kept project has. Gaps are collected, specified
   ([repo-polish-spec.md](repo-polish-spec.md)) and fixed in the same pull request.
 
+### Added 2026-12-29 (EXP-141)
+- **R30** Tasks carry an optional multi-value `doable_in` field ("Where can I do this?"), separate from
+  the single-choice `context` (kind of work). Its allowed values live in the database (with neutral
+  defaults) and can be added, renamed and deleted without code changes. Filterable with OR semantics
+  and an `Unset` filter in the web UI (phone-friendly), REST API, CLI and MCP (including `next_up`).
+
 ## Out of scope for this iteration
 - Multi-user accounts / sharing with other humans.
 - The app itself logging into Gmail/Google Calendar (agents already have those connectors;

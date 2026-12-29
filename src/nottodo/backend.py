@@ -12,7 +12,7 @@ from typing import Any, Protocol
 import httpx
 
 from . import ics as ics_mod
-from .service import Conflict, InvalidInput, NotFound, NotToDoError, TaskService, dimensions, schema
+from .service import Conflict, InvalidInput, NotFound, NotToDoError, TaskService, dimensions
 from .store import Store
 
 
@@ -35,6 +35,12 @@ class Backend(Protocol):
     def list_views(self) -> list[dict]: ...
     def save_view(self, name: str, config: dict, actor: str, description: str = "") -> dict: ...
     def delete_view(self, name: str, actor: str) -> dict: ...
+    def list_options(self, dimension: str = "doable_in") -> list[dict]: ...
+    def add_option(self, dimension: str, key: str, actor: str, label: str | None = None) -> dict: ...
+    def rename_option(
+        self, dimension: str, old_key: str, actor: str, new_key: str | None = None, label: str | None = None
+    ) -> dict: ...
+    def delete_option(self, dimension: str, key: str, actor: str) -> dict: ...
     def insights(self) -> dict: ...
     def import_tasks(self, items: Any, actor: str, rationale: str = "Imported") -> dict: ...
     def export_tasks(self, include_closed: bool = True) -> dict: ...
@@ -45,7 +51,7 @@ class LocalBackend:
         self.svc = service or TaskService(Store())
 
     def schema(self) -> dict:
-        return schema()
+        return self.svc.schema()
 
     def meta(self) -> dict:
         return self.svc.meta()
@@ -98,6 +104,20 @@ class LocalBackend:
 
     def delete_view(self, name: str, actor: str) -> dict:
         return self.svc.delete_view(name, actor)
+
+    def list_options(self, dimension: str = "doable_in") -> list[dict]:
+        return self.svc.list_options(dimension)
+
+    def add_option(self, dimension: str, key: str, actor: str, label: str | None = None) -> dict:
+        return self.svc.add_option(dimension, key, actor, label)
+
+    def rename_option(
+        self, dimension: str, old_key: str, actor: str, new_key: str | None = None, label: str | None = None
+    ) -> dict:
+        return self.svc.rename_option(dimension, old_key, actor, new_key, label)
+
+    def delete_option(self, dimension: str, key: str, actor: str) -> dict:
+        return self.svc.delete_option(dimension, key, actor)
 
     def insights(self) -> dict:
         return self.svc.insights()
@@ -172,7 +192,7 @@ class HttpBackend:
         return self._req("GET", f"/api/tasks/{task_id}/events")
 
     def next_up(self, limit: int = 10, **filters: Any) -> list[dict]:
-        params = {k: v for k, v in filters.items() if v not in (None, "", [])}
+        params = {k: v for k, v in filters.items() if v not in (None, "", [], False)}
         return self._req("GET", "/api/next", params={"limit": limit, **params})
 
     def set_focus(self, task_ids: list[int], rationale: str, actor: str) -> list[dict]:
@@ -193,15 +213,36 @@ class HttpBackend:
     def delete_view(self, name: str, actor: str) -> dict:
         return self._req("DELETE", "/api/views", actor, params={"name": name})
 
+    def list_options(self, dimension: str = "doable_in") -> list[dict]:
+        return self._req("GET", f"/api/options/{dimension}")
+
+    def add_option(self, dimension: str, key: str, actor: str, label: str | None = None) -> dict:
+        return self._req("POST", f"/api/options/{dimension}", actor, json={"key": key, "label": label})
+
+    def rename_option(
+        self, dimension: str, old_key: str, actor: str, new_key: str | None = None, label: str | None = None
+    ) -> dict:
+        return self._req(
+            "PATCH", f"/api/options/{dimension}/{old_key}", actor, json={"new_key": new_key, "label": label}
+        )
+
+    def delete_option(self, dimension: str, key: str, actor: str) -> dict:
+        return self._req("DELETE", f"/api/options/{dimension}/{key}", actor)
+
     def insights(self) -> dict:
         return self._req("GET", "/api/insights")
 
     def import_tasks(self, items: Any, actor: str, rationale: str = "Imported") -> dict:
+        option_lists = None
         if isinstance(items, dict) and isinstance(items.get("tasks"), list):
+            option_lists = items.get("option_lists")
             items = items["tasks"]
         if not isinstance(items, list):
             raise InvalidInput('Import expects a JSON list of tasks, or {"tasks": [...]}.')
-        return self._req("POST", "/api/import", actor, json={"tasks": items, "rationale": rationale})
+        payload: dict[str, Any] = {"tasks": items, "rationale": rationale}
+        if option_lists is not None:
+            payload["option_lists"] = option_lists
+        return self._req("POST", "/api/import", actor, json=payload)
 
     def export_tasks(self, include_closed: bool = True) -> dict:
         return self._req("GET", "/api/export", params={"include_closed": include_closed})

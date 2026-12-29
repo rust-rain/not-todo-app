@@ -19,7 +19,7 @@ from . import __version__
 from . import ics as ics_mod
 from .backend import LocalBackend
 from .mcp_server import build as build_mcp
-from .service import InvalidInput, NotToDoError, TaskService, dimensions, schema
+from .service import InvalidInput, NotToDoError, TaskService, dimensions
 from .store import Store
 
 WEB_DIR = Path(__file__).parent / "web"
@@ -63,6 +63,16 @@ class ViewBody(BaseModel):
     description: str = ""
 
 
+class OptionCreateBody(BaseModel):
+    key: str
+    label: str | None = None
+
+
+class OptionRenameBody(BaseModel):
+    new_key: str | None = None
+    label: str | None = None
+
+
 class WriteBody(BaseModel):
     fields: dict[str, Any]
     rationale: str = ""
@@ -80,6 +90,7 @@ class CommentBody(BaseModel):
 class ImportBody(BaseModel):
     tasks: list[Any]
     rationale: str = "Imported"
+    option_lists: dict[str, Any] | None = None
 
 
 class FocusBody(BaseModel):
@@ -143,7 +154,7 @@ def create_app(
 
     @app.get("/api/schema", dependencies=[Auth])
     def get_schema() -> dict:
-        return schema()
+        return svc.schema()
 
     @app.get("/api/meta", dependencies=[Auth])
     def meta() -> dict:
@@ -158,10 +169,14 @@ def create_app(
         tag: str | None = None,
         q: str | None = None,
         decision: str | None = None,
+        doable_in: Annotated[list[str] | None, Query()] = None,
+        doable_in_unset: bool = False,
         include_closed: bool = False,
         sort: str = "score",
     ) -> list[dict]:
-        return svc.list(status, project, area, assignee, tag, q, decision, include_closed, sort)
+        return svc.list(
+            status, project, area, assignee, tag, q, decision, doable_in, doable_in_unset, include_closed, sort
+        )
 
     @app.post("/api/tasks", dependencies=[Auth], status_code=201)
     def create_task(body: WriteBody, who: Actor) -> dict:
@@ -203,8 +218,21 @@ def create_app(
         area: str | None = None,
         tag: str | None = None,
         q: str | None = None,
+        doable_in: Annotated[list[str] | None, Query()] = None,
+        doable_in_unset: bool = False,
     ) -> list[dict]:
-        filters = {k: v for k, v in {"project": project, "area": area, "tag": tag, "q": q}.items() if v}
+        filters = {
+            k: v
+            for k, v in {
+                "project": project,
+                "area": area,
+                "tag": tag,
+                "q": q,
+                "doable_in": doable_in,
+                "doable_in_unset": doable_in_unset,
+            }.items()
+            if v not in (None, "", [], False)
+        }
         return svc.next_up(limit, **filters)
 
     @app.put("/api/focus", dependencies=[Auth])
@@ -227,6 +255,22 @@ def create_app(
     def delete_view(name: str, who: Actor) -> dict:
         return svc.delete_view(name, who)
 
+    @app.get("/api/options/{dimension}", dependencies=[Auth])
+    def list_options(dimension: str) -> list[dict]:
+        return svc.list_options(dimension)
+
+    @app.post("/api/options/{dimension}", dependencies=[Auth], status_code=201)
+    def add_option(dimension: str, body: OptionCreateBody, who: Actor) -> dict:
+        return svc.add_option(dimension, body.key, who, body.label)
+
+    @app.patch("/api/options/{dimension}/{key}", dependencies=[Auth])
+    def rename_option(dimension: str, key: str, body: OptionRenameBody, who: Actor) -> dict:
+        return svc.rename_option(dimension, key, who, body.new_key, body.label)
+
+    @app.delete("/api/options/{dimension}/{key}", dependencies=[Auth])
+    def delete_option(dimension: str, key: str, who: Actor) -> dict:
+        return svc.delete_option(dimension, key, who)
+
     @app.get("/api/insights", dependencies=[Auth])
     def insights() -> dict:
         return svc.insights()
@@ -234,7 +278,7 @@ def create_app(
     @app.post("/api/import", dependencies=[Auth])
     def import_tasks(body: ImportBody, who: Actor) -> dict:
         """Create tasks from a list; items with external_key are upserted. Failures are reported per item."""
-        return svc.import_tasks(body.tasks, who, body.rationale)
+        return svc.import_tasks(body.tasks, who, body.rationale, option_lists=body.option_lists)
 
     @app.get("/api/export", dependencies=[Auth])
     def export_tasks(include_closed: bool = True) -> dict:

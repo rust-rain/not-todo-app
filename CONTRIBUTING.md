@@ -21,7 +21,8 @@ into the service.
 |---|---|
 | New task dimension | `TaskFields` in `models.py` (old rows keep working via defaults) → drawer in `web/app.js` → `AGENTS.md` |
 | Scoring | `scoring.py` (weights are shown in the UI and in `schema`) |
-| New plot dimension | `NUMERIC_DIMENSIONS` / `CATEGORICAL_DIMENSIONS` in `models.py` |
+| New plot dimension | `NUMERIC_DIMENSIONS` / `CATEGORICAL_DIMENSIONS` in `models.py` (add to `MULTI_VALUE_DIMENSIONS` for list fields) |
+| Configurable option list | `DEFAULT_OPTION_LISTS` in `models.py` → stored once in SQLite `option_lists` (managed via `list_options` / `add_option` / `rename_option` / `delete_option`) |
 | Learning-loop statistics | `insights.py` |
 | New agent tool | service method → `backend.py` (Local + Http) → `mcp_server.py` / `cli.py` / `api.py` |
 

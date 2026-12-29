@@ -56,6 +56,8 @@ function persistExplore() {
 const dimLabel = (d) => (state.dims && (state.dims.numeric[d] || state.dims.categorical[d])) || human(d);
 const isNumeric = (d) => !!(state.dims && d in state.dims.numeric);
 const isRating = (d) => !!(state.dims && state.dims.ratings_1_to_5.includes(d));
+const isMultiValue = (d) => !!(state.dims && (state.dims.multi_value || []).includes(d));
+const catDisplay = (d, v) => (v === "(none)" ? v : d === "doable_in" ? doableLabel(v) : human(v));
 
 function jitter(id, salt) {
   // deterministic pseudo-random in [-1, 1] so points don't jump on refresh
@@ -66,15 +68,32 @@ function jitter(id, salt) {
 
 function catValue(t, d) {
   const v = t[d];
+  if (Array.isArray(v)) return v.length ? v[0] : "(none)";
   if (v === null || v === undefined || v === "") return "(none)";
   return String(v);
 }
 
 function categoriesFor(d, tasks) {
   const present = [...new Set(tasks.map((t) => catValue(t, d)))];
+  if (d === "doable_in") {
+    const order = doableOptions().map((o) => o.key);
+    return [...order.filter((x) => present.includes(x)), ...present.filter((x) => !order.includes(x) && x !== "(none)").sort(), ...(present.includes("(none)") ? ["(none)"] : [])];
+  }
   const order = ENUM_ORDER[d];
   if (order) return [...order.filter((x) => present.includes(x)), ...present.filter((x) => !order.includes(x))];
   return present.sort((a, b) => (a === "(none)") - (b === "(none)") || a.localeCompare(b));
+}
+
+function expandMultiValue(tasks, dims) {
+  if (!dims.length) return tasks;
+  let rows = tasks.map((t) => ({ ...t, _orig: t, _salt: "" }));
+  for (const d of dims) {
+    rows = rows.flatMap((row) => {
+      const vals = Array.isArray(row[d]) && row[d].length ? row[d] : ["(none)"];
+      return vals.map((val) => ({ ...row, [d]: val, _salt: `${row._salt}|${d}:${val}` }));
+    });
+  }
+  return rows;
 }
 
 function axis(d, tasks, salt) {
@@ -82,21 +101,22 @@ function axis(d, tasks, salt) {
     const values = tasks.map((t) => {
       const v = t[d];
       if (v === null || v === undefined) return null;
-      return isRating(d) ? v + jitter(t.id, salt) * 0.2 : v;
+      return isRating(d) ? v + jitter(t.id, salt + (t._salt || "")) * 0.2 : v;
     });
     const spec = { title: dimLabel(d), zeroline: false };
     if (isRating(d)) Object.assign(spec, { range: [0.5, 5.5], tickvals: [1, 2, 3, 4, 5] });
     return { values, spec };
   }
   const cats = categoriesFor(d, tasks);
-  const values = tasks.map((t) => cats.indexOf(catValue(t, d)) + jitter(t.id, salt) * 0.22);
-  return { values, spec: { title: dimLabel(d), tickvals: cats.map((_, i) => i), ticktext: cats.map(human), range: [-0.6, cats.length - 0.4], zeroline: false } };
+  const values = tasks.map((t) => cats.indexOf(catValue(t, d)) + jitter(t.id, salt + (t._salt || "")) * 0.22);
+  return { values, spec: { title: dimLabel(d), tickvals: cats.map((_, i) => i), ticktext: cats.map((v) => catDisplay(d, v)), range: [-0.6, cats.length - 0.4], zeroline: false } };
 }
 
 function fmtVal(t, d) {
   if (!d) return "";
   const v = t[d];
-  return v === null || v === undefined || v === "" ? "—" : human(String(v));
+  if (Array.isArray(v)) return v.length ? v.map((x) => catDisplay(d, x)).join(", ") : "—";
+  return v === null || v === undefined || v === "" ? "—" : catDisplay(d, String(v));
 }
 
 function scopedTasks(scope) {
@@ -185,8 +205,12 @@ async function drawPlot() {
   const before = tasks.length;
   tasks = tasks.filter((t) => needed.every((d) => t[d] !== null && t[d] !== undefined));
   const hidden = before - tasks.length;
+  const mvDims = [...new Set([c.x, c.y, c.z, c.color].filter((d) => d && isMultiValue(d)))];
+  const taskCount = tasks.length;
+  tasks = expandMultiValue(tasks, mvDims);
   const note = document.getElementById("ex-note");
-  note.textContent = `${tasks.length} task(s) plotted` + (hidden ? ` · ${hidden} hidden because they have no value for ${needed.filter((d) => state.tasks.some((t) => t[d] === null)).map(dimLabel).join(" / ")}` : "");
+  const placedNote = tasks.length > taskCount ? ` (${tasks.length} placements across multi-value settings)` : "";
+  note.textContent = `${taskCount} task(s) plotted${placedNote}` + (hidden ? ` · ${hidden} hidden because they have no value for ${needed.filter((d) => state.tasks.some((t) => t[d] === null)).map(dimLabel).join(" / ")}` : "");
   if (!tasks.length) { Plotly.purge(el); el.innerHTML = '<div class="empty">No tasks to plot with these settings.</div>'; return; }
 
   const css = getComputedStyle(document.documentElement);
@@ -201,12 +225,15 @@ async function drawPlot() {
     const lo = Math.min(...vals), hi = Math.max(...vals);
     sizes = vals.map((v) => (hi === lo ? 14 : 8 + ((v - lo) / (hi - lo)) * 24) * (is3d ? 0.9 : 1));
   }
-  const hover = tasks.map((t) => [
-    `<b>${esc(t.key)}</b> ${esc(t.title)}`,
-    `${esc(dimLabel(c.x))}: ${esc(fmtVal(t, c.x))}`, `${esc(dimLabel(c.y))}: ${esc(fmtVal(t, c.y))}`,
-    c.z ? `${esc(dimLabel(c.z))}: ${esc(fmtVal(t, c.z))}` : "", c.color ? `${esc(dimLabel(c.color))}: ${esc(fmtVal(t, c.color))}` : "",
-    c.size ? `${esc(dimLabel(c.size))}: ${esc(fmtVal(t, c.size))}` : "", `score ${t.score} · ${esc(t.decision)}`,
-  ].filter(Boolean).join("<br>"));
+  const hover = tasks.map((t) => {
+    const orig = t._orig || t;
+    return [
+      `<b>${esc(orig.key)}</b> ${esc(orig.title)}`,
+      `${esc(dimLabel(c.x))}: ${esc(fmtVal(orig, c.x))}`, `${esc(dimLabel(c.y))}: ${esc(fmtVal(orig, c.y))}`,
+      c.z ? `${esc(dimLabel(c.z))}: ${esc(fmtVal(orig, c.z))}` : "", c.color ? `${esc(dimLabel(c.color))}: ${esc(fmtVal(orig, c.color))}` : "",
+      c.size ? `${esc(dimLabel(c.size))}: ${esc(fmtVal(orig, c.size))}` : "", `score ${orig.score} · ${esc(orig.decision)}`,
+    ].filter(Boolean).join("<br>");
+  });
 
   const base = (idx) => {
     const tr = {
@@ -226,7 +253,7 @@ async function drawPlot() {
     traces = cats.map((cat, k) => {
       const idx = all.filter((i) => catValue(tasks[i], c.color) === cat);
       const tr = base(idx);
-      tr.name = human(cat);
+      tr.name = catDisplay(c.color, cat);
       tr.marker.color = (c.color === "decision" || c.color === "suggested_decision" || c.color === "quadrant") && DECISION_COLORS[cat] ? DECISION_COLORS[cat] : PALETTE[k % PALETTE.length];
       return tr;
     });

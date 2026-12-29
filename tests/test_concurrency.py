@@ -87,3 +87,42 @@ def test_failed_commit_does_not_swallow_later_writes(svc):
         svc.create({"title": "lost, and the caller knows"}, A)
     svc.create({"title": "saved"}, A)
     assert [t["title"] for t in TaskService(Store(svc.store.path)).list()] == ["saved"]
+
+
+@pytest.mark.parametrize("shared_connection", [True, False], ids=["one server", "two processes"])
+def test_export_is_consistent_during_concurrent_option_rename(tmp_path, monkeypatch, shared_connection):
+    first = TaskService(Store(tmp_path / "t.db"), clock=lambda: NOW)
+    second = first if shared_connection else TaskService(Store(tmp_path / "t.db"), clock=lambda: NOW)
+    first.add_option("doable_in", "train", A, "On the train")
+    first.create({"title": "Read offline", "doable_in": ["train"]}, A)
+
+    tasks_read = threading.Event()
+    orig_all_tasks = first.store.all_tasks
+
+    def slow_all_tasks():
+        rows = orig_all_tasks()
+        if not tasks_read.is_set():
+            tasks_read.set()
+            time.sleep(0.15)  # widen window between reading tasks and option_lists
+        return rows
+
+    monkeypatch.setattr(first.store, "all_tasks", slow_all_tasks)
+
+    def rename_after_task_read():
+        assert tasks_read.wait(timeout=5)
+        second.rename_option("doable_in", "train", "renamer", new_key="rail", label="Rail")
+
+    with ThreadPoolExecutor(2) as pool:
+        exp_future = pool.submit(first.export_tasks)
+        ren_future = pool.submit(rename_after_task_read)
+        backup = exp_future.result()
+        ren_future.result()
+
+    exported_keys = {o["key"] for o in backup["option_lists"]["doable_in"]}
+    task_keys = set(backup["tasks"][0]["doable_in"])
+    assert task_keys <= exported_keys
+
+    restored = TaskService(Store(tmp_path / "restored.db"), clock=lambda: NOW)
+    res = restored.import_tasks(backup, "restore")
+    assert res["failed"] == []
+    assert len(restored.list()) == 1

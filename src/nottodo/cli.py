@@ -99,6 +99,10 @@ def list_(
     tag: str | None = None,
     q: str | None = typer.Option(None, "--q", help="Full-text search"),
     decision: str | None = None,
+    doable_in: list[str] | None = typer.Option(
+        None, "--doable-in", help="Repeatable; matches tasks fitting at least one setting"
+    ),
+    doable_in_unset: bool = typer.Option(False, "--doable-in-unset", help="Only tasks without a doable_in value"),
     include_closed: bool = typer.Option(False, "--include-closed"),
     sort: str = typer.Option("score", help="score | due | id"),
     brief: bool = typer.Option(False, "--brief", help="Only key fields"),
@@ -112,12 +116,17 @@ def list_(
         tag=tag,
         q=q,
         decision=decision,
+        doable_in=doable_in,
+        doable_in_unset=doable_in_unset,
         include_closed=include_closed,
         sort=sort,
     )
     if brief:
         tasks = [
-            {k: t[k] for k in ("key", "title", "status", "decision", "due_date", "score", "project", "assignee")}
+            {
+                k: t[k]
+                for k in ("key", "title", "status", "decision", "due_date", "score", "project", "assignee", "doable_in")
+            }
             for t in tasks
         ]
     out(tasks)
@@ -189,9 +198,13 @@ def next_(
     limit: int = typer.Option(10, "--limit", "-n"),
     project: str | None = None,
     area: str | None = None,
+    doable_in: list[str] | None = typer.Option(
+        None, "--doable-in", help="Repeatable; matches tasks fitting at least one setting"
+    ),
+    doable_in_unset: bool = typer.Option(False, "--doable-in-unset", help="Only tasks without a doable_in value"),
 ) -> None:
     """What the human should do next: agent focus first, then by score."""
-    out(backend().next_up(limit, project=project, area=area))
+    out(backend().next_up(limit, project=project, area=area, doable_in=doable_in, doable_in_unset=doable_in_unset))
 
 
 @app.command()
@@ -243,6 +256,45 @@ def save_view(
 def delete_view(name: str, actor: str | None = ActorOpt) -> None:
     """Delete a saved view."""
     out(backend().delete_view(name, who(actor)))
+
+
+@app.command("options")
+def options_cmd(dimension: str = typer.Option("doable_in", "--dimension", "-d")) -> None:
+    """List configurable options for a dimension (default: doable_in)."""
+    out(backend().list_options(dimension))
+
+
+@app.command("add-option")
+def add_option(
+    key: str,
+    label: str | None = typer.Option(None, "--label", "-l"),
+    dimension: str = typer.Option("doable_in", "--dimension", "-d"),
+    actor: str | None = ActorOpt,
+) -> None:
+    """Add an allowed option key (snake_case) to a configurable dimension."""
+    out(backend().add_option(dimension, key, who(actor), label))
+
+
+@app.command("rename-option")
+def rename_option(
+    old_key: str,
+    new_key: str | None = typer.Option(None, "--new-key"),
+    label: str | None = typer.Option(None, "--label", "-l"),
+    dimension: str = typer.Option("doable_in", "--dimension", "-d"),
+    actor: str | None = ActorOpt,
+) -> None:
+    """Rename an option's key and/or display label; key renames migrate existing tasks."""
+    out(backend().rename_option(dimension, old_key, who(actor), new_key, label))
+
+
+@app.command("delete-option")
+def delete_option(
+    key: str,
+    dimension: str = typer.Option("doable_in", "--dimension", "-d"),
+    actor: str | None = ActorOpt,
+) -> None:
+    """Delete an unused option from a configurable dimension."""
+    out(backend().delete_option(dimension, key, who(actor)))
 
 
 @app.command("import")
