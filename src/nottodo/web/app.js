@@ -10,12 +10,24 @@ const QUADS = {
   drop: { title: "Drop", hint: "Neither — candidates for the not-to-do list" },
 };
 
-const state = { view: "next", tasks: [], next: [], meta: null, activity: [], filters: { q: "", project: "", area: "", assignee: "", tag: "" }, openId: null };
+const state = {
+  view: "next",
+  tasks: [],
+  next: [],
+  meta: null,
+  activity: [],
+  filters: { q: "", project: "", area: "", assignee: "", tag: "", doable_in: [], doable_in_unset: false },
+  openId: null,
+  optionsModalOpen: false,
+};
 
 // ---------- utils ----------
 const $ = (sel) => document.querySelector(sel);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const human = (s) => String(s ?? "").replace(/_/g, " ");
+const doableOptions = () => state.meta?.options?.doable_in || [];
+const doableLabel = (key) => doableOptions().find((o) => o.key === key)?.label || human(key);
+const slugKey = (s) => String(s ?? "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
 
 function toast(msg, isError = false) {
   const t = $("#toast");
@@ -63,7 +75,9 @@ const fmtWhen = (iso) => new Date(iso).toLocaleString(undefined, { day: "numeric
 // ---------- data ----------
 function filterParams() {
   const p = new URLSearchParams();
-  for (const [k, v] of Object.entries(state.filters)) if (v) p.set(k, v);
+  for (const k of ["q", "project", "area", "assignee", "tag"]) if (state.filters[k]) p.set(k, state.filters[k]);
+  for (const k of state.filters.doable_in) p.append("doable_in", k);
+  if (state.filters.doable_in_unset) p.set("doable_in_unset", "true");
   return p;
 }
 
@@ -73,6 +87,8 @@ async function load() {
     const all = new URLSearchParams(p); all.set("include_closed", "true");
     const nextP = new URLSearchParams(); nextP.set("limit", "12");
     for (const k of ["project", "area", "tag", "q"]) if (state.filters[k]) nextP.set(k, state.filters[k]);
+    for (const k of state.filters.doable_in) nextP.append("doable_in", k);
+    if (state.filters.doable_in_unset) nextP.set("doable_in_unset", "true");
     const [tasks, next, meta, activity, views, dims] = await Promise.all([
       api("/api/tasks?" + all), api("/api/next?" + nextP), api("/api/meta"), api("/api/activity?limit=12"),
       api("/api/views"), state.dims ? Promise.resolve(state.dims) : api("/api/dimensions"),
@@ -81,6 +97,7 @@ async function load() {
     fillFilters();
     render();
     if (state.openId) openTask(state.openId, false);
+    if (state.optionsModalOpen) renderOptionsModal();
   } catch (e) { toast(e.message, true); }
 }
 
@@ -95,6 +112,15 @@ function fillFilters() {
   fill("#f-area", m.enums.area, "All areas");
   fill("#f-assignee", m.assignees, "Anyone");
   fill("#f-tag", m.tags, "Any tag");
+  const opts = doableOptions();
+  const validKeys = new Set(opts.map((o) => o.key));
+  state.filters.doable_in = state.filters.doable_in.filter((k) => validKeys.has(k));
+  const chips = opts.map((o) => {
+    const on = state.filters.doable_in.includes(o.key);
+    return `<button type="button" class="pill" data-doable="${esc(o.key)}" aria-pressed="${on}">${esc(o.label)}</button>`;
+  }).join("");
+  const unsetBtn = `<button type="button" class="pill unset" data-doable-unset="true" aria-pressed="${state.filters.doable_in_unset}">Unset</button>`;
+  $("#f-doable-in").innerHTML = chips + (chips ? `<span class="where-sep" aria-hidden="true"></span>` : "") + unsetBtn;
 }
 
 // ---------- components ----------
@@ -109,6 +135,7 @@ function card(t, { draggable = false, showStatus = false } = {}) {
   if (t.assignee && t.assignee.toLowerCase() !== "me") chips.push(`<span class="chip">→ ${esc(t.assignee)}</span>`);
   if (t.waiting_on_me.length) chips.push(`<span class="chip waiting" title="${esc(t.waiting_on_me.join(", "))}">${t.waiting_on_me.length} waiting on you</span>`);
   if (t.estimate_minutes) chips.push(`<span class="chip">~${t.estimate_minutes < 60 ? t.estimate_minutes + "m" : (t.estimate_minutes / 60).toFixed(1).replace(".0", "") + "h"}</span>`);
+  (t.doable_in || []).slice(0, 3).forEach((d) => chips.push(`<span class="chip where">${esc(doableLabel(d))}</span>`));
   t.tags.slice(0, 3).forEach((tag) => chips.push(`<span class="chip tag">${esc(tag)}</span>`));
   const closed = t.status === "done" || t.status === "dropped";
   return `<div class="card ${closed ? "closed" : ""} ${t.status === "dropped" ? "dropped" : ""}" data-id="${t.id}" ${draggable ? 'draggable="true"' : ""}>
@@ -308,6 +335,14 @@ async function openTask(id, animate = true) {
       ["Completed", t.completed_at ? esc(fmtWhen(t.completed_at)) : null],
     ])}</div>
 
+    <div class="section"><h4>Where can I do this?</h4>
+      <div class="drawer-pills">${doableOptions().map((o) => {
+        const on = (t.doable_in || []).includes(o.key);
+        return `<button type="button" class="pill" data-task-doable="${esc(o.key)}" aria-pressed="${on}">${esc(o.label)}</button>`;
+      }).join("") || '<span class="key">No settings configured yet.</span>'}</div>
+      <p class="sub" style="margin:6px 0 0;font-size:12px">Tap to toggle one or more settings. Separate from Context (the kind of work).</p>
+    </div>
+
     <div class="section"><h4>Judgement</h4>${kv([
       ["Importance", dots(t.importance)], ["Urgency", `${dots(t.urgency)} <span class="key">effective ${t.effective_urgency}</span>`],
       ["Impact", dots(t.impact)], ["Effort", dots(t.effort)], ["Cost of not doing", dots(t.cost_of_inaction)],
@@ -367,6 +402,16 @@ async function openTask(id, animate = true) {
   };
   document.querySelectorAll("[data-hv]").forEach((b) => b.onclick = () => feedback({ hindsight_value: Number(b.dataset.hv) }, `Hindsight value ${b.dataset.hv}/5 saved`));
   document.querySelectorAll("[data-regret]").forEach((b) => b.onclick = () => feedback({ drop_regretted: b.dataset.regret === "true" }, "Saved"));
+  document.querySelectorAll("[data-task-doable]").forEach((b) => b.onclick = async () => {
+    const key = b.dataset.taskDoable;
+    const cur = t.doable_in || [];
+    const nextVals = cur.includes(key) ? cur.filter((x) => x !== key) : [...cur, key];
+    try {
+      await api(`/api/tasks/${t.id}`, { method: "PATCH", body: { fields: { doable_in: nextVals }, rationale: "Updated where to do it" } });
+      toast(nextVals.length ? `Where: ${nextVals.map(doableLabel).join(", ")}` : "Cleared where-to-do-it");
+      load();
+    } catch (err) { toast(err.message, true); }
+  });
   $("#comment-send").onclick = async () => {
     const text = $("#comment-text").value.trim();
     if (!text) return;
@@ -379,6 +424,86 @@ function closeDrawer() {
   if (state.openId !== null) window.history.replaceState(null, "", `#${state.view}`);
   state.openId = null;
   $("#drawer").classList.remove("open"); $("#scrim").classList.remove("open"); $("#drawer").setAttribute("aria-hidden", "true");
+}
+
+// ---------- manage doable_in options modal ----------
+function openOptionsModal() {
+  state.optionsModalOpen = true;
+  $("#options-modal").hidden = false;
+  renderOptionsModal();
+}
+
+function closeOptionsModal() {
+  state.optionsModalOpen = false;
+  $("#options-modal").hidden = true;
+}
+
+function renderOptionsModal() {
+  const modal = $("#options-modal");
+  const rows = doableOptions().map((o) => `
+    <div class="opt-row" data-opt-key="${esc(o.key)}">
+      <input class="opt-label" type="text" value="${esc(o.label)}" aria-label="Label for ${esc(o.key)}" placeholder="Label">
+      <input class="opt-key" type="text" value="${esc(o.key)}" aria-label="Key for ${esc(o.label)}" placeholder="snake_case_key">
+      <span class="key opt-count">${o.task_count || 0} task${o.task_count === 1 ? "" : "s"}</span>
+      <button type="button" class="btn opt-save">Save</button>
+      <button type="button" class="ghost opt-del" ${o.task_count > 0 ? 'disabled title="Remove from tasks or rename instead"' : 'title="Delete unused setting"'}>Delete</button>
+    </div>`).join("");
+  modal.innerHTML = `<div class="modal-card">
+    <button type="button" class="ghost close" id="opt-close" aria-label="Close">✕</button>
+    <h2>Where can I do this?</h2>
+    <p class="sub" style="margin-bottom:12px">Add, rename, or remove unused settings. Renaming a key updates every task that uses it.</p>
+    <div class="opt-list">${rows || '<p class="sub">No settings configured yet.</p>'}</div>
+    <form class="opt-add" id="opt-add-form" autocomplete="off">
+      <input id="opt-new-label" type="text" placeholder="New label (e.g. On the train)" aria-label="New label" required>
+      <input id="opt-new-key" type="text" placeholder="key (e.g. on_the_train)" aria-label="New key" required>
+      <button type="submit" class="btn">Add</button>
+    </form>
+  </div>`;
+  $("#opt-close").onclick = closeOptionsModal;
+  modal.onclick = (e) => { if (e.target === modal) closeOptionsModal(); };
+  let keyTouched = false;
+  $("#opt-new-key").addEventListener("input", () => { keyTouched = true; });
+  $("#opt-new-label").addEventListener("input", (e) => {
+    if (!keyTouched) $("#opt-new-key").value = slugKey(e.target.value);
+  });
+  $("#opt-add-form").onsubmit = async (e) => {
+    e.preventDefault();
+    const label = $("#opt-new-label").value.trim();
+    const key = $("#opt-new-key").value.trim();
+    if (!key) return;
+    try {
+      await api("/api/options/doable_in", { method: "POST", body: { key, label } });
+      toast(`Added “${label || key}”`);
+      load();
+    } catch (err) { toast(err.message, true); }
+  };
+  modal.querySelectorAll(".opt-row").forEach((row) => {
+    const oldKey = row.dataset.optKey;
+    row.querySelector(".opt-save").onclick = async () => {
+      const label = row.querySelector(".opt-label").value.trim();
+      const newKey = row.querySelector(".opt-key").value.trim();
+      try {
+        const res = await api(`/api/options/doable_in/${encodeURIComponent(oldKey)}`, {
+          method: "PATCH",
+          body: { new_key: newKey, label },
+        });
+        if (newKey !== oldKey) {
+          state.filters.doable_in = state.filters.doable_in.map((k) => (k === oldKey ? newKey : k));
+        }
+        toast(res.migrated_tasks ? `Saved & migrated ${res.migrated_tasks} task(s)` : "Saved");
+        load();
+      } catch (err) { toast(err.message, true); }
+    };
+    row.querySelector(".opt-del").onclick = async () => {
+      if (!confirm(`Delete unused setting “${oldKey}”?`)) return;
+      try {
+        await api(`/api/options/doable_in/${encodeURIComponent(oldKey)}`, { method: "DELETE" });
+        state.filters.doable_in = state.filters.doable_in.filter((k) => k !== oldKey);
+        toast("Deleted");
+        load();
+      } catch (err) { toast(err.message, true); }
+    };
+  });
 }
 
 // ---------- wiring ----------
@@ -403,12 +528,39 @@ $("#drawer").addEventListener("click", (e) => {
   if (link) { e.preventDefault(); openTask(Number(link.dataset.open), false); }
 });
 $("#scrim").onclick = closeDrawer;
-document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeDrawer(); });
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") {
+    if (state.optionsModalOpen) closeOptionsModal();
+    else closeDrawer();
+  }
+});
 
 let qTimer;
 $("#f-q").addEventListener("input", (e) => { clearTimeout(qTimer); qTimer = setTimeout(() => { state.filters.q = e.target.value.trim(); load(); }, 250); });
 for (const k of ["project", "area", "assignee", "tag"]) $("#f-" + k).addEventListener("change", (e) => { state.filters[k] = e.target.value; load(); });
-$("#f-clear").onclick = () => { state.filters = { q: "", project: "", area: "", assignee: "", tag: "" }; $("#f-q").value = ""; load(); };
+$("#f-doable-in").addEventListener("click", (e) => {
+  const unsetBtn = e.target.closest("[data-doable-unset]");
+  if (unsetBtn) {
+    state.filters.doable_in_unset = !state.filters.doable_in_unset;
+    if (state.filters.doable_in_unset) state.filters.doable_in = [];
+    load();
+    return;
+  }
+  const btn = e.target.closest("[data-doable]");
+  if (!btn) return;
+  const key = btn.dataset.doable;
+  state.filters.doable_in_unset = false;
+  state.filters.doable_in = state.filters.doable_in.includes(key)
+    ? state.filters.doable_in.filter((x) => x !== key)
+    : [...state.filters.doable_in, key];
+  load();
+});
+$("#manage-doable-in").onclick = openOptionsModal;
+$("#f-clear").onclick = () => {
+  state.filters = { q: "", project: "", area: "", assignee: "", tag: "", doable_in: [], doable_in_unset: false };
+  $("#f-q").value = "";
+  load();
+};
 $("#capture").addEventListener("submit", async (e) => {
   e.preventDefault();
   const title = $("#capture-title").value.trim();
@@ -441,4 +593,4 @@ window.addEventListener("hashchange", () => applyHash());
 applyHash(true);
 load();
 // auto-refresh, except on views where a refresh would reset what you're looking at
-setInterval(() => { if (!document.hidden && !state.openId && !["explore", "insights"].includes(state.view)) load(); }, 30000);
+setInterval(() => { if (!document.hidden && !state.openId && !state.optionsModalOpen && !["explore", "insights"].includes(state.view)) load(); }, 30000);

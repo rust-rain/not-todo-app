@@ -73,7 +73,8 @@ default actor name for the CLI.
    - time: `due_date`, `hard_deadline`, `scheduled_start/end` (with offset, e.g. `2026-12-08T09:00:00+01:00`;
      start and end must match in having one), `estimate_minutes`
    - judgement (1–5): `importance`, `urgency`, `impact`, `effort`, `cost_of_inaction`
-     (+ `cost_of_inaction_note`), `energy`, `context`
+     (+ `cost_of_inaction_note`), `energy`, `context` (kind of work, single choice),
+     `doable_in` (where it can be done well, multi-select configurable via `list_options`)
    - people: `assignee` (`me` or a name), `requested_by`, `waiting_on_me`, `waiting_for`, `stakeholders`
    - why: `project`, `area`, `goals`, `helps_with`
    - misc: `tags`, `links`, `outcome` (definition of done), `depends_on`
@@ -125,14 +126,19 @@ drop stale ones → `set_focus` → summarise for the human with keys (`T-12`).
 ## Quick CLI reference
 
 ```bash
-nottodo schema                       # fields, allowed values, weights
-nottodo meta                         # names already in use
+nottodo schema                       # fields, allowed values (incl. live option lists), weights
+nottodo meta                         # names and option lists already in use
+nottodo options                      # configurable doable_in values with task counts
+nottodo add-option on_the_train --label "On the train" -a codex@wsl
+nottodo rename-option on_the_train --new-key train --label "Train" -a codex@wsl
 nottodo add -a codex@wsl --json '{"title": "Book dentist", "area": "health", "effort": 1}'
 nottodo upsert -a codex@wsl < task.json
 nottodo update 12 -a codex@wsl --json '{"due_date": "2026-12-20"}' -r "Dentist only has slots then"
 nottodo decide 12 drop -a codex@wsl -r "Already covered by annual check-up (T-7)"
 nottodo focus 4 9 12 -a codex@wsl -r "Overdue first, then the deadline on Friday"
-nottodo next -n 5
+nottodo next -n 5 --doable-in driving
+nottodo list --doable-in driving --doable-in on_the_go
+nottodo list --doable-in-unset       # tasks missing doable_in
 nottodo list --brief --sort due
 nottodo history 12
 nottodo update 12 -a codex@wsl --json '{"hindsight_value": 2, "hindsight_note": "Nobody read it"}'

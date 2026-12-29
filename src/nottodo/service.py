@@ -13,8 +13,12 @@ from .insights import compute as compute_insights
 from .models import (
     CATEGORICAL_DIMENSIONS,
     CLOSED_STATUSES,
+    CONFIGURABLE_DIMENSIONS,
+    DEFAULT_OPTION_LISTS,
     EDITABLE_FIELDS,
+    MULTI_VALUE_DIMENSIONS,
     NUMERIC_DIMENSIONS,
+    OPTION_KEY_RE,
     RATING_DIMENSIONS,
     Area,
     Context,
@@ -83,6 +87,45 @@ def _now() -> datetime:
     return datetime.now().replace(microsecond=0)
 
 
+def _normalise_doable_in_filter(values: list[str] | str | None) -> list[str]:
+    if values is None:
+        return []
+    raw_items = [values] if isinstance(values, str) else list(values)
+    out: list[str] = []
+    for item in raw_items:
+        for part in str(item).split(","):
+            norm = part.strip()
+            if norm and norm not in out:
+                out.append(norm)
+    return out
+
+
+def _require_configurable_dimension(dimension: str) -> str:
+    dim = (dimension or "").strip()
+    if dim not in CONFIGURABLE_DIMENSIONS:
+        known = ", ".join(sorted(CONFIGURABLE_DIMENSIONS))
+        raise InvalidInput(f"Unknown configurable dimension '{dim}'. Configurable dimensions: {known}.")
+    return dim
+
+
+def _validate_option_key(key: str) -> str:
+    k = (key or "").strip()
+    if not k or len(k) > 50 or not OPTION_KEY_RE.match(k):
+        raise InvalidInput(
+            "Option key must be lowercase snake_case (letters, digits, underscores), e.g. 'quiet_focus'."
+        )
+    return k
+
+
+def _validate_option_label(label: str | None, fallback_key: str | None = None) -> str:
+    lbl = (label or "").strip()
+    if not lbl and fallback_key is not None:
+        lbl = fallback_key.replace("_", " ").capitalize()
+    if not lbl or len(lbl) > 80:
+        raise InvalidInput("Option label must be 1..80 characters.")
+    return lbl
+
+
 class TaskService:
     def __init__(
         self,
@@ -118,6 +161,20 @@ class TaskService:
                 raise InvalidInput("A task cannot depend on itself.")
             if self.store.get_task(dep) is None:
                 raise InvalidInput(f"depends_on refers to T-{dep}, which does not exist.")
+
+    def _validate_options(self, fields: dict) -> None:
+        for dim in CONFIGURABLE_DIMENSIONS:
+            values = fields.get(dim) or []
+            if not values:
+                continue
+            allowed = [o["key"] for o in self.store.options(dim)]
+            unknown = [v for v in values if v not in allowed]
+            if unknown:
+                allowed_str = ", ".join(allowed) if allowed else "(none configured)"
+                raise InvalidInput(
+                    f"Unknown {dim} value(s): {', '.join(unknown)}. Allowed values: {allowed_str}.",
+                    [{"field": dim, "problem": f"Unknown value(s): {', '.join(unknown)}. Allowed: {allowed_str}"}],
+                )
 
     @staticmethod
     def _apply_workflow_rules(fields: dict, before: dict | None, given: dict, actor: str, rationale: str) -> None:
@@ -167,6 +224,7 @@ class TaskService:
         self._apply_workflow_rules(validated, None, fields, actor, rationale)
         validated = _validate(validated).model_dump(mode="json")
         with self.store.transaction():
+            self._validate_options(validated)
             if validated.get("external_key") and self.store.find_by_external_key(validated["external_key"]):
                 raise Conflict(
                     f"A task with external_key '{validated['external_key']}' already exists. Use upsert to update it."
@@ -202,6 +260,7 @@ class TaskService:
             merged = _validate({**editable_before, **patch}).model_dump(mode="json")
             self._apply_workflow_rules(merged, editable_before, patch, actor, rationale)
             merged = _validate(merged).model_dump(mode="json")
+            self._validate_options(merged)
             if merged.get("external_key") != before.get("external_key") and merged.get("external_key"):
                 other = self.store.find_by_external_key(merged["external_key"])
                 if other and other["id"] != task_id:
@@ -321,10 +380,16 @@ class TaskService:
         tag: str | None = None,
         q: str | None = None,
         decision: str | None = None,
+        doable_in: list[str] | str | None = None,
+        doable_in_unset: bool = False,
         include_closed: bool = False,
         sort: str = "score",
     ) -> list[dict]:
         statuses = {status} if isinstance(status, str) else set(status or [])
+        wanted_doable = _normalise_doable_in_filter(doable_in)
+        if wanted_doable and doable_in_unset:
+            raise InvalidInput("Cannot combine doable_in with doable_in_unset.")
+        wanted_doable_set = set(wanted_doable)
         out = []
         for t in self._tasks():
             if statuses:
@@ -341,6 +406,10 @@ class TaskService:
             if tag and tag.lower() not in t.tags:
                 continue
             if decision and t.decision.value != decision:
+                continue
+            if doable_in_unset and t.doable_in:
+                continue
+            if wanted_doable_set and not (set(t.doable_in) & wanted_doable_set):
                 continue
             if q:
                 hay = " ".join(
@@ -416,6 +485,97 @@ class TaskService:
             if not self.store.delete_view(name):
                 raise NotFound(f"No saved view named '{name}'.")
         return {"deleted": name}
+
+    # configurable option lists ---------------------------------------------------
+    def option_lists_map(self) -> dict[str, list[dict]]:
+        return {dim: self.list_options(dim) for dim in sorted(CONFIGURABLE_DIMENSIONS)}
+
+    def list_options(self, dimension: str = "doable_in") -> list[dict]:
+        dim = _require_configurable_dimension(dimension)
+        counts: Counter[str] = Counter()
+        for t in self._tasks():
+            values = getattr(t, dim, None) or []
+            if isinstance(values, list):
+                counts.update(values)
+            elif values:
+                counts[str(values)] += 1
+        return [{**opt, "task_count": counts.get(opt["key"], 0)} for opt in self.store.options(dim)]
+
+    def add_option(self, dimension: str, key: str, actor: str, label: str | None = None) -> dict:
+        _require_actor(actor)
+        dim = _require_configurable_dimension(dimension)
+        k = _validate_option_key(key)
+        lbl = _validate_option_label(label, fallback_key=k)
+        with self.store.transaction():
+            if self.store.get_option(dim, k):
+                raise Conflict(f"Option '{k}' already exists in '{dim}'.")
+            pos = self.store.next_option_position(dim)
+            self.store.insert_option(dim, k, lbl, pos)
+        return {"key": k, "label": lbl, "position": pos, "task_count": 0}
+
+    def rename_option(
+        self,
+        dimension: str,
+        old_key: str,
+        actor: str,
+        new_key: str | None = None,
+        label: str | None = None,
+    ) -> dict:
+        actor = _require_actor(actor)
+        dim = _require_configurable_dimension(dimension)
+        old = (old_key or "").strip()
+        with self.store.transaction():
+            existing = self.store.get_option(dim, old)
+            if existing is None:
+                raise NotFound(f"Option '{old}' does not exist in '{dim}'.")
+            target_key = _validate_option_key(new_key) if new_key is not None and new_key.strip() else old
+            target_label = _validate_option_label(label) if label is not None else existing["label"]
+            if target_key != old and self.store.get_option(dim, target_key):
+                raise Conflict(f"Option '{target_key}' already exists in '{dim}'.")
+            self.store.update_option(dim, old, target_key, target_label)
+            migrated = 0
+            if target_key != old:
+                now = self.clock().isoformat()
+                for data in self.store.all_tasks():
+                    vals = data.get(dim)
+                    if isinstance(vals, list) and old in vals:
+                        new_vals: list[str] = []
+                        for v in vals:
+                            mapped = target_key if v == old else v
+                            if mapped not in new_vals:
+                                new_vals.append(mapped)
+                        data[dim] = new_vals
+                        data["updated_by"] = actor
+                        data["updated_at"] = now
+                        self.store.save_task(data)
+                        self.store.add_event(
+                            data["id"],
+                            now,
+                            actor,
+                            "rename_option",
+                            {dim: [vals, new_vals]},
+                            f"Renamed {dim} option '{old}' to '{target_key}'",
+                        )
+                        migrated += 1
+            updated = self.store.get_option(dim, target_key) or existing
+            task_count = sum(1 for t in self._tasks() if target_key in (getattr(t, dim, None) or []))
+        return {**updated, "task_count": task_count, "migrated_tasks": migrated}
+
+    def delete_option(self, dimension: str, key: str, actor: str) -> dict:
+        _require_actor(actor)
+        dim = _require_configurable_dimension(dimension)
+        k = (key or "").strip()
+        with self.store.transaction():
+            if not self.store.get_option(dim, k):
+                raise NotFound(f"Option '{k}' does not exist in '{dim}'.")
+            in_use = sum(1 for t in self._tasks() if k in (getattr(t, dim, None) or []))
+            if in_use > 0:
+                raise Conflict(
+                    f"Cannot delete '{k}': {in_use} task(s) still use it. "
+                    "Rename it or remove it from those tasks first."
+                )
+            self.store.delete_option(dim, k)
+        return {"deleted": k, "dimension": dim}
 
     # import / export ---------------------------------------------------------------
     def import_tasks(self, items: Any, actor: str, rationale: str = "Imported") -> dict:
@@ -496,6 +656,9 @@ class TaskService:
         tasks = [self.view(t) for t in self._tasks()]
         return compute_insights(tasks, self.store.events(None, limit=10**9), WEIGHTS)
 
+    def schema(self) -> dict:
+        return schema(self.option_lists_map())
+
     def meta(self) -> dict:
         tasks = self._tasks()
         people: Counter[str] = Counter()
@@ -503,15 +666,18 @@ class TaskService:
             people.update(t.waiting_on_me + t.waiting_for + t.stakeholders)
             if t.requested_by:
                 people[t.requested_by] += 1
+        opts = self.option_lists_map()
         return {
             "counts_by_status": dict(Counter(t.status.value for t in tasks)),
             "projects": sorted({t.project for t in tasks if t.project}),
             "areas_in_use": sorted({t.area.value for t in tasks if t.area}),
+            "doable_in_in_use": sorted({v for t in tasks for v in t.doable_in}),
             "assignees": sorted({t.assignee for t in tasks}),
             "tags": [tag for tag, _ in Counter(tag for t in tasks for tag in t.tags).most_common()],
             "goals": sorted({g for t in tasks for g in t.goals}),
             "people": [p for p, _ in people.most_common()],
-            "enums": enums(),
+            "options": opts,
+            "enums": enums(opts),
         }
 
 
@@ -576,6 +742,14 @@ PRESET_VIEWS = [
         "Areas of life", "How work is spread over life areas.", x="area", y="score", color="decision", size="effort"
     ),
     _preset(
+        "Where can I do it?",
+        "Which tasks fit each setting (quiet focus, driving, at home…)?",
+        x="doable_in",
+        y="importance",
+        color="decision",
+        size="score",
+    ),
+    _preset(
         "3D: importance × urgency × effort",
         "Rotate to find important, urgent, cheap tasks.",
         x="effective_urgency",
@@ -601,11 +775,20 @@ def dimensions() -> dict:
         "numeric": NUMERIC_DIMENSIONS,
         "categorical": CATEGORICAL_DIMENSIONS,
         "ratings_1_to_5": sorted(RATING_DIMENSIONS),
+        "multi_value": sorted(MULTI_VALUE_DIMENSIONS),
     }
 
 
-def enums() -> dict:
+def _default_option_rows() -> dict[str, list[dict]]:
     return {
+        dim: [{"key": k, "label": lbl, "position": i} for i, (k, lbl) in enumerate(items)]
+        for dim, items in DEFAULT_OPTION_LISTS.items()
+    }
+
+
+def enums(option_lists: dict[str, list[dict]] | None = None) -> dict:
+    opts = option_lists if option_lists is not None else _default_option_rows()
+    out = {
         "status": [s.value for s in Status],
         "decision": [d.value for d in Decision],
         "energy": [e.value for e in Energy],
@@ -613,19 +796,24 @@ def enums() -> dict:
         "area": [a.value for a in Area],
         "source.kind": [s.value for s in SourceKind],
     }
+    for dim, rows in opts.items():
+        out[dim] = [row["key"] for row in rows]
+    return out
 
 
-def schema() -> dict:
+def schema(option_lists: dict[str, list[dict]] | None = None) -> dict:
+    opts = option_lists if option_lists is not None else _default_option_rows()
     return {
         "task_fields": TaskFields.model_json_schema(),
-        "enums": enums(),
+        "enums": enums(opts),
+        "option_lists": opts,
         "plot_dimensions": dimensions(),
         "score_weights": WEIGHTS,
         "workflow": [
             "1. CAPTURE: create (or upsert with a stable external_key) with status 'inbox'.",
             "2. ENRICH: fill as many dimensions as you can justify: due_date, importance, urgency, impact, effort, "
-            "cost_of_inaction (+ _note), assignee, requested_by, waiting_on_me, project, area, goals, helps_with, "
-            "tags, source.",
+            "cost_of_inaction (+ _note), assignee, requested_by, waiting_on_me, project, area, doable_in, goals, "
+            "helps_with, tags, source.",
             "3. JUDGE: decide do | schedule | delegate | drop, always with a rationale. Be willing to drop: "
             "this is a not-to-do list.",
             "4. SELECT: set_focus with an ordered list of what the human should do next, with a rationale.",

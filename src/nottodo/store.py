@@ -9,6 +9,8 @@ import threading
 from contextlib import contextmanager
 from pathlib import Path
 
+from .models import DEFAULT_OPTION_LISTS
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS tasks (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -29,6 +31,17 @@ CREATE INDEX IF NOT EXISTS idx_events_task ON events(task_id, id);
 CREATE TABLE IF NOT EXISTS views (
     name TEXT PRIMARY KEY,
     data TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS option_lists (
+    dimension TEXT NOT NULL,
+    key TEXT NOT NULL,
+    label TEXT NOT NULL,
+    position INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (dimension, key)
+);
+CREATE TABLE IF NOT EXISTS settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
 );
 """
 
@@ -52,6 +65,25 @@ class Store:
         self._conn.execute("PRAGMA busy_timeout=5000")
         self._conn.executescript(SCHEMA)
         self._lock = threading.RLock()
+        self._seed_default_options()
+
+    def _seed_default_options(self) -> None:
+        """Seed neutral defaults once per dimension so deleted defaults never reappear on restart."""
+        with self.transaction():
+            for dimension, defaults in DEFAULT_OPTION_LISTS.items():
+                marker = f"seeded_options:{dimension}"
+                seen = self._conn.execute("SELECT value FROM settings WHERE key=?", (marker,)).fetchone()
+                if seen is not None:
+                    continue
+                count = self._conn.execute(
+                    "SELECT COUNT(*) FROM option_lists WHERE dimension=?", (dimension,)
+                ).fetchone()[0]
+                if count == 0:
+                    self._conn.executemany(
+                        "INSERT INTO option_lists (dimension, key, label, position) VALUES (?, ?, ?, ?)",
+                        [(dimension, key, label, pos) for pos, (key, label) in enumerate(defaults)],
+                    )
+                self._conn.execute("INSERT INTO settings (key, value) VALUES (?, ?)", (marker, "1"))
 
     @contextmanager
     def transaction(self):
@@ -115,6 +147,43 @@ class Store:
 
     def views(self) -> list[dict]:
         return [json.loads(r["data"]) for r in self._read("SELECT data FROM views ORDER BY name")]
+
+    # configurable option lists ---------------------------------------------
+    def options(self, dimension: str) -> list[dict]:
+        rows = self._read(
+            "SELECT key, label, position FROM option_lists WHERE dimension=? ORDER BY position, key",
+            (dimension,),
+        )
+        return [dict(r) for r in rows]
+
+    def get_option(self, dimension: str, key: str) -> dict | None:
+        rows = self._read(
+            "SELECT key, label, position FROM option_lists WHERE dimension=? AND key=?",
+            (dimension, key),
+        )
+        return dict(rows[0]) if rows else None
+
+    def next_option_position(self, dimension: str) -> int:
+        rows = self._read(
+            "SELECT COALESCE(MAX(position), -1) + 1 AS next_pos FROM option_lists WHERE dimension=?",
+            (dimension,),
+        )
+        return int(rows[0]["next_pos"])
+
+    def insert_option(self, dimension: str, key: str, label: str, position: int) -> None:
+        self._conn.execute(
+            "INSERT INTO option_lists (dimension, key, label, position) VALUES (?, ?, ?, ?)",
+            (dimension, key, label, position),
+        )
+
+    def update_option(self, dimension: str, old_key: str, new_key: str, label: str) -> None:
+        self._conn.execute(
+            "UPDATE option_lists SET key=?, label=? WHERE dimension=? AND key=?",
+            (new_key, label, dimension, old_key),
+        )
+
+    def delete_option(self, dimension: str, key: str) -> bool:
+        return self._conn.execute("DELETE FROM option_lists WHERE dimension=? AND key=?", (dimension, key)).rowcount > 0
 
     # events ----------------------------------------------------------------
     def add_event(self, task_id: int, at: str, actor: str, action: str, changes: dict, rationale: str) -> None:

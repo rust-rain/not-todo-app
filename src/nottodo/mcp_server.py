@@ -14,12 +14,14 @@ This is the human's not-to-do list: a task store managed by agents, reviewed by 
 Workflow: (1) CAPTURE with create_task, or upsert_task with a stable external_key when importing
 from email/calendar/earnings so reruns don't duplicate; (2) ENRICH every dimension you can justify
 (due_date, importance, urgency, impact, effort, cost_of_inaction, assignee, requested_by,
-waiting_on_me, project, area, goals, helps_with, tags, source); (3) JUDGE with decide_task:
+waiting_on_me, project, area, doable_in, goals, helps_with, tags, source); (3) JUDGE with decide_task:
 do | schedule | delegate | drop, always with a rationale — be willing to drop, most tasks are
 not necessary; (4) SELECT with set_focus: the ordered list of what the human should do next;
 (5) LEARN: after tasks are done/dropped, ask the human how much they mattered and record
 hindsight_value / drop_regretted; read `insights` to calibrate your judgement to the human's
 real priorities. You can also save_view plots over any dimensions for the human to explore.
+Use list_options / add_option / rename_option / delete_option to inspect or edit configurable
+option lists (currently `doable_in`, where a task can be done well — distinct from `context`).
 Call meta first to reuse existing project names, tags and people. Every write needs `actor`,
 e.g. 'claude-code@laptop'. Call get_schema for all fields and allowed values.
 """
@@ -54,10 +56,14 @@ def build(backend: Backend | None = None) -> MCPServer:
         tag: str | None = None,
         q: str | None = None,
         decision: str | None = None,
+        doable_in: list[str] | None = None,
+        doable_in_unset: bool = False,
         include_closed: bool = False,
         sort: str = "score",
     ) -> list[dict] | dict:
-        """List tasks (open by default) with score, quadrant and suggested decision. sort: score|due|id."""
+        """List tasks (open by default) with score, quadrant and suggested decision.
+        `doable_in` matches tasks fitting at least one setting; `doable_in_unset=True` returns only unset tasks.
+        sort: score|due|id."""
         return call(
             b.list_tasks,
             status=status,
@@ -67,6 +73,8 @@ def build(backend: Backend | None = None) -> MCPServer:
             tag=tag,
             q=q,
             decision=decision,
+            doable_in=doable_in,
+            doable_in_unset=doable_in_unset,
             include_closed=include_closed,
             sort=sort,
         )
@@ -118,9 +126,23 @@ def build(backend: Backend | None = None) -> MCPServer:
         return call(b.history, task_id)
 
     @mcp.tool()
-    def next_up(limit: int = 10, project: str | None = None, area: str | None = None) -> list[dict] | dict:
-        """What the human should do next: agent-selected focus first, then by score."""
-        return call(b.next_up, limit, project=project, area=area)
+    def next_up(
+        limit: int = 10,
+        project: str | None = None,
+        area: str | None = None,
+        doable_in: list[str] | None = None,
+        doable_in_unset: bool = False,
+    ) -> list[dict] | dict:
+        """What the human should do next: agent-selected focus first, then by score.
+        Filter by `doable_in` (at least one matches) or `doable_in_unset=True`."""
+        return call(
+            b.next_up,
+            limit,
+            project=project,
+            area=area,
+            doable_in=doable_in,
+            doable_in_unset=doable_in_unset,
+        )
 
     @mcp.tool()
     def set_focus(task_ids: list[int], rationale: str, actor: str) -> list[dict] | dict:
@@ -159,6 +181,32 @@ def build(backend: Backend | None = None) -> MCPServer:
     def delete_view(name: str, actor: str) -> dict:
         """Delete a saved (non built-in) view."""
         return call(b.delete_view, name, actor)
+
+    @mcp.tool()
+    def list_options(dimension: str = "doable_in") -> list[dict] | dict:
+        """List allowed values for a configurable dimension (default: 'doable_in'), with task counts."""
+        return call(b.list_options, dimension)
+
+    @mcp.tool()
+    def add_option(dimension: str, key: str, actor: str, label: str | None = None) -> dict:
+        """Add an allowed value (snake_case key) to a configurable dimension (e.g. 'doable_in')."""
+        return call(b.add_option, dimension, key, actor, label)
+
+    @mcp.tool()
+    def rename_option(
+        dimension: str,
+        old_key: str,
+        actor: str,
+        new_key: str | None = None,
+        label: str | None = None,
+    ) -> dict:
+        """Rename a configurable option's key and/or label. Changing the key migrates all tasks using it."""
+        return call(b.rename_option, dimension, old_key, actor, new_key, label)
+
+    @mcp.tool()
+    def delete_option(dimension: str, key: str, actor: str) -> dict:
+        """Delete an unused option from a configurable dimension."""
+        return call(b.delete_option, dimension, key, actor)
 
     @mcp.tool()
     def insights() -> dict:

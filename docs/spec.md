@@ -56,7 +56,8 @@ Implements [user-requirements.md](user-requirements.md). Requirement IDs (R#) ar
 | | `estimate_minutes` | int? | |
 | Judgement (1–5) | `importance`, `urgency`, `impact`, `effort`, `cost_of_inaction` | int | `urgency` is also derived from `due_date`; the higher wins |
 | | `energy` | `low · medium · high` | |
-| | `context` | `deep_work · shallow_work · admin · communication · errand · meeting · learning · creative` | |
+| | `context` | `deep_work · shallow_work · admin · communication · errand · meeting · learning · creative` | kind of work (single choice, unchanged) |
+| | `doable_in` | `[str]` | settings where the task can be done well (multi-select, configurable via `option_lists`, e.g. `quiet_focus`, `driving`) |
 | People | `assignee` | str | `me` by default; anyone else ⇒ delegated |
 | | `requested_by` | str? | |
 | | `waiting_on_me` | [str] | people blocked by me |
@@ -112,11 +113,12 @@ any earlier decision; the Not-to-do view lists them with rationale (R13).
 ## 4. Interfaces
 
 ### CLI (`nottodo`, JSON output)
-`schema` · `guide` · `list [--status --project --area --assignee --tag --q --include-closed]` ·
+`schema` · `guide` · `list [--status --project --area --assignee --tag --doable-in --doable-in-unset --q --include-closed]` ·
 `get ID` · `add --json '{…}'` (or stdin) · `update ID --json '{…}' [--rationale]` ·
 `upsert --json '{…}'` (requires `external_key`) · `decide ID do|schedule|delegate|drop --rationale` ·
-`move ID STATUS` · `comment ID TEXT` · `history ID` · `next [--limit]` ·
-`focus ID… --rationale` · `meta` · `serve` · `mcp` · `seed-demo` · `ics` ·
+`move ID STATUS` · `comment ID TEXT` · `history ID` · `next [--limit --doable-in --doable-in-unset]` ·
+`focus ID… --rationale` · `meta` · `options` · `add-option` · `rename-option` · `delete-option` ·
+`serve` · `mcp` · `seed-demo` · `ics` ·
 `import FILE` (JSON list; `external_key` items upserted) · `export [-o FILE] [--open-only]`.
 Exported tasks carry their `id`; import assigns new ids and translates `depends_on` accordingly.
 Global: `--actor` (or `NOTTODO_ACTOR`), `NOTTODO_URL`, `NOTTODO_TOKEN`, `NOTTODO_DB`.
@@ -124,7 +126,8 @@ Global: `--actor` (or `NOTTODO_ACTOR`), `NOTTODO_URL`, `NOTTODO_TOKEN`, `NOTTODO
 ### MCP tools
 `get_schema`, `list_tasks`, `get_task`, `create_task`, `update_task`, `upsert_task`,
 `decide_task`, `move_task`, `comment_task`, `task_history`, `next_up`, `set_focus`, `meta`,
-`list_dimensions`, `list_views`, `save_view`, `delete_view`, `insights` — writes take an
+`list_dimensions`, `list_views`, `save_view`, `delete_view`, `list_options`, `add_option`,
+`rename_option`, `delete_option`, `insights` — writes take an
 `actor` argument; descriptions explain the workflow (R3). Served over stdio (`nottodo mcp`)
 and over Streamable HTTP at `/mcp` (§6).
 REST additionally: `GET /api/dimensions`, `GET/PUT/DELETE /api/views`, `GET /api/insights`.
@@ -132,7 +135,9 @@ REST additionally: `GET /api/dimensions`, `GET/PUT/DELETE /api/views`, `GET /api
 ### REST
 `GET/POST /api/tasks`, `GET/PATCH /api/tasks/{id}`, `POST /api/tasks/upsert`,
 `POST /api/tasks/{id}/decision`, `POST /api/tasks/{id}/comments`, `GET /api/tasks/{id}/events`,
-`GET /api/next`, `PUT /api/focus`, `GET /api/schema`, `GET /api/meta`, `POST /api/import`,
+`GET /api/next`, `PUT /api/focus`, `GET /api/schema`, `GET /api/meta`,
+`GET/POST /api/options/{dimension}`, `PATCH/DELETE /api/options/{dimension}/{key}`,
+`POST /api/import`,
 `GET /api/export`, `GET /calendar.ics`.
 Actor via `X-Actor` header (required on writes). If `NOTTODO_API_TOKEN` is set, all `/api`
 routes require `Authorization: Bearer <token>`; the ICS feed accepts `?token=` (R22).

@@ -2,6 +2,19 @@
 
 All notable changes. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Added
+- Configurable multi-select `doable_in` dimension ("Where can I do this?"), separate from the
+  single-choice `context` field, backed by a reusable `option_lists` table in SQLite with neutral
+  defaults (`quiet_focus`, `driving`, `with_child`, `on_the_go`, `waiting_room`, `at_home`).
+- Option management (`list_options`, `add_option`, `rename_option`, `delete_option`) across
+  `TaskService`, REST `/api/options/{dimension}`, CLI, MCP and a `Manage…` modal in the web UI.
+  Renaming an option key migrates existing tasks atomically with audit events.
+- `doable_in` (OR semantics, excluding unset) and `doable_in_unset` filters in web UI
+  (phone-friendly chip bar + task drawer toggles), REST API, CLI and MCP (including `next_up`).
+- Explore support for multi-value dimensions and the `"Where can I do it?"` preset view.
+
 ## [0.3.0] — 2026-12-05
 
 Repository polish: see [docs/repo-polish-spec.md](docs/repo-polish-spec.md).
