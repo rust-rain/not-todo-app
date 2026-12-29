@@ -577,16 +577,44 @@ class TaskService:
             self.store.delete_option(dim, k)
         return {"deleted": k, "dimension": dim}
 
+    def _restore_option_lists(self, option_lists: Any) -> None:
+        if not isinstance(option_lists, dict):
+            raise InvalidInput("option_lists must be an object mapping dimension names to option lists.")
+        for dim, entries in option_lists.items():
+            d = _require_configurable_dimension(dim)
+            if not isinstance(entries, list):
+                raise InvalidInput(f"option_lists.{d} must be a list of option objects.")
+            for entry in entries:
+                if not isinstance(entry, dict) or "key" not in entry:
+                    raise InvalidInput(f"Each entry in option_lists.{d} must be an object with a 'key'.")
+                k = _validate_option_key(entry.get("key", ""))
+                lbl = _validate_option_label(entry.get("label"), fallback_key=k)
+                existing = self.store.get_option(d, k)
+                if existing is None:
+                    pos = self.store.next_option_position(d)
+                    self.store.insert_option(d, k, lbl, pos)
+                elif existing["label"] != lbl:
+                    self.store.update_option(d, k, k, lbl)
+
     # import / export ---------------------------------------------------------------
-    def import_tasks(self, items: Any, actor: str, rationale: str = "Imported") -> dict:
+    def import_tasks(
+        self,
+        items: Any,
+        actor: str,
+        rationale: str = "Imported",
+        option_lists: dict[str, Any] | None = None,
+    ) -> dict:
         """Create tasks from a list of field objects; items with external_key are upserted.
         One bad item doesn't stop the rest: failures are reported with their index.
 
         Tasks get new ids here. If items carry an `id` (exports do), every `depends_on` in the file
         refers to those ids and is translated; otherwise it refers to tasks that already exist."""
         actor = _require_actor(actor)
-        if isinstance(items, dict) and isinstance(items.get("tasks"), list):
-            items = items["tasks"]
+        if isinstance(items, dict):
+            if option_lists is None and "option_lists" in items:
+                option_lists = items["option_lists"]
+            if isinstance(items.get("tasks"), list):
+                items = items["tasks"]
         if not isinstance(items, list):
             raise InvalidInput('Import expects a JSON list of tasks, or {"tasks": [...]}.')
         created, updated, failed = [], [], []
@@ -600,6 +628,8 @@ class TaskService:
         new_ids: dict[int, int] = {}  # id in the file -> id here
         dependencies: list[tuple[int, Task, list[int]]] = []  # restored once every task exists
         with self.store.transaction():
+            if option_lists is not None:
+                self._restore_option_lists(option_lists)
             for i, item in enumerate(items):
                 try:
                     if not isinstance(item, dict):
@@ -649,7 +679,11 @@ class TaskService:
             data = t.model_dump(mode="json", include=EDITABLE_FIELDS)
             data["depends_on"] = [d for d in t.depends_on if d in exported]
             out.append({"id": t.id, **data})
-        return {"version": 1, "exported_at": self.clock().isoformat(), "tasks": out}
+        option_lists = {
+            dim: [{"key": o["key"], "label": o["label"], "position": o["position"]} for o in self.store.options(dim)]
+            for dim in sorted(CONFIGURABLE_DIMENSIONS)
+        }
+        return {"version": 1, "exported_at": self.clock().isoformat(), "option_lists": option_lists, "tasks": out}
 
     # learning loop -----------------------------------------------------------------
     def insights(self) -> dict:

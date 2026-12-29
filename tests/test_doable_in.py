@@ -381,3 +381,40 @@ def test_explore_dimension_and_preset(svc):
     assert "doable_in" in dims["categorical"] and "doable_in" in dims["multi_value"]
     views = svc.list_views()
     assert any(v["builtin"] and v["config"]["x"] == "doable_in" for v in views)
+
+
+def test_backup_restore_preserves_custom_and_renamed_options_into_fresh_db(svc, tmp_path):
+    svc.add_option("doable_in", "train", A, "On the train")
+    svc.rename_option("doable_in", "driving", A, new_key="commuting", label="Commuting")
+    svc.create({"title": "Read offline", "doable_in": ["train"]}, A)
+    svc.create({"title": "Voice memo", "doable_in": ["commuting"]}, A)
+
+    backup = json.loads(json.dumps(svc.export_tasks()))
+    exported_keys = {o["key"]: o["label"] for o in backup["option_lists"]["doable_in"]}
+    assert exported_keys["train"] == "On the train"
+    assert exported_keys["commuting"] == "Commuting"
+
+    # Direct TaskService restore into a fresh DB
+    fresh = TaskService(Store(tmp_path / "fresh.db"), clock=lambda: NOW)
+    res = fresh.import_tasks(backup, "restore")
+    assert res["failed"] == []
+    assert sorted(t["doable_in"][0] for t in fresh.list()) == ["commuting", "train"]
+    fresh_opts = {o["key"]: o["label"] for o in fresh.list_options("doable_in")}
+    assert fresh_opts["train"] == "On the train" and fresh_opts["commuting"] == "Commuting"
+
+    # HttpBackend / REST restore into another fresh DB
+    fresh_http = TaskService(Store(tmp_path / "fresh_http.db"), clock=lambda: NOW)
+    tc = TestClient(create_app(fresh_http, token=""))
+    remote = HttpBackend("http://testserver", client=tc)
+    res_http = remote.import_tasks(backup, "restore")
+    assert res_http["failed"] == []
+    assert sorted(t["doable_in"][0] for t in fresh_http.list()) == ["commuting", "train"]
+
+    # Invalid option_lists fails cleanly without creating partial tasks
+    fresh_bad = TaskService(Store(tmp_path / "fresh_bad.db"), clock=lambda: NOW)
+    with pytest.raises(InvalidInput):
+        fresh_bad.import_tasks({"option_lists": "not-a-dict", "tasks": [{"title": "Never created"}]}, "restore")
+    assert fresh_bad.list() == []
+    with pytest.raises(InvalidInput):
+        fresh_bad.import_tasks({"option_lists": {"doable_in": [{"label": "No key"}]}, "tasks": [{"title": "No"}]}, "r")
+    assert fresh_bad.list() == []

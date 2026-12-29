@@ -233,11 +233,16 @@ class HttpBackend:
         return self._req("GET", "/api/insights")
 
     def import_tasks(self, items: Any, actor: str, rationale: str = "Imported") -> dict:
+        option_lists = None
         if isinstance(items, dict) and isinstance(items.get("tasks"), list):
+            option_lists = items.get("option_lists")
             items = items["tasks"]
         if not isinstance(items, list):
             raise InvalidInput('Import expects a JSON list of tasks, or {"tasks": [...]}.')
-        return self._req("POST", "/api/import", actor, json={"tasks": items, "rationale": rationale})
+        payload: dict[str, Any] = {"tasks": items, "rationale": rationale}
+        if option_lists is not None:
+            payload["option_lists"] = option_lists
+        return self._req("POST", "/api/import", actor, json=payload)
 
     def export_tasks(self, include_closed: bool = True) -> dict:
         return self._req("GET", "/api/export", params={"include_closed": include_closed})

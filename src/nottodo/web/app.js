@@ -402,15 +402,29 @@ async function openTask(id, animate = true) {
   };
   document.querySelectorAll("[data-hv]").forEach((b) => b.onclick = () => feedback({ hindsight_value: Number(b.dataset.hv) }, `Hindsight value ${b.dataset.hv}/5 saved`));
   document.querySelectorAll("[data-regret]").forEach((b) => b.onclick = () => feedback({ drop_regretted: b.dataset.regret === "true" }, "Saved"));
-  document.querySelectorAll("[data-task-doable]").forEach((b) => b.onclick = async () => {
+  let currentDoable = [...(t.doable_in || [])];
+  let doableQueue = Promise.resolve();
+  let doablePending = 0;
+  document.querySelectorAll("[data-task-doable]").forEach((b) => b.onclick = () => {
     const key = b.dataset.taskDoable;
-    const cur = t.doable_in || [];
-    const nextVals = cur.includes(key) ? cur.filter((x) => x !== key) : [...cur, key];
-    try {
-      await api(`/api/tasks/${t.id}`, { method: "PATCH", body: { fields: { doable_in: nextVals }, rationale: "Updated where to do it" } });
-      toast(nextVals.length ? `Where: ${nextVals.map(doableLabel).join(", ")}` : "Cleared where-to-do-it");
-      load();
-    } catch (err) { toast(err.message, true); }
+    currentDoable = currentDoable.includes(key) ? currentDoable.filter((x) => x !== key) : [...currentDoable, key];
+    b.setAttribute("aria-pressed", String(currentDoable.includes(key)));
+    const snapshot = [...currentDoable];
+    doablePending += 1;
+    doableQueue = doableQueue.then(async () => {
+      try {
+        await api(`/api/tasks/${t.id}`, {
+          method: "PATCH",
+          body: { fields: { doable_in: snapshot }, rationale: "Updated where to do it" },
+        });
+        toast(snapshot.length ? `Where: ${snapshot.map(doableLabel).join(", ")}` : "Cleared where-to-do-it");
+      } catch (err) {
+        toast(err.message, true);
+      } finally {
+        doablePending -= 1;
+        if (doablePending === 0) await load();
+      }
+    });
   });
   $("#comment-send").onclick = async () => {
     const text = $("#comment-text").value.trim();

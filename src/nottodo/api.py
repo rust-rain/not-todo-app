@@ -90,6 +90,7 @@ class CommentBody(BaseModel):
 class ImportBody(BaseModel):
     tasks: list[Any]
     rationale: str = "Imported"
+    option_lists: dict[str, Any] | None = None
 
 
 class FocusBody(BaseModel):
@@ -277,7 +278,7 @@ def create_app(
     @app.post("/api/import", dependencies=[Auth])
     def import_tasks(body: ImportBody, who: Actor) -> dict:
         """Create tasks from a list; items with external_key are upserted. Failures are reported per item."""
-        return svc.import_tasks(body.tasks, who, body.rationale)
+        return svc.import_tasks(body.tasks, who, body.rationale, option_lists=body.option_lists)
 
     @app.get("/api/export", dependencies=[Auth])
     def export_tasks(include_closed: bool = True) -> dict:
